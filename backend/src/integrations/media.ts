@@ -145,6 +145,7 @@ export interface SeriesPageDetail {
 }
 export interface MoviePageDetail {
   jellyfinId: string;
+  seriesTarget?: { jellyfinId: string; episodeId?: string };
   title: string;
   year: number | null;
   overview: string | null;
@@ -424,6 +425,13 @@ interface JfFullItem {
   Status?: string;
   UserData?: { Played?: boolean };
 }
+function movieSeriesTarget(item: JfFullItem | null, itemId: string | null): MoviePageDetail["seriesTarget"] {
+  if (!itemId) return undefined;
+  if (item?.Type === "Series") return { jellyfinId: itemId };
+  if (item?.Type === "Episode" && item.SeriesId) return { jellyfinId: item.SeriesId, episodeId: itemId };
+  return undefined;
+}
+
 async function jellyfinItem(id: string, ctx: MediaUserContext = {}): Promise<JfFullItem | null> {
   if (!config.media.jellyfin.configured) return null;
   const userId = await jellyfinUserId(ctx);
@@ -601,6 +609,7 @@ export async function getMediaTitleDetail(
     await updateRegistryJellyfinLink("movie", tmdbId, null, jf?.Type === "Movie" ? jellyfinId : null);
     return {
       jellyfinId: jf?.Type === "Movie" && jellyfinId ? jellyfinId : "",
+      seriesTarget: movieSeriesTarget(jf, jellyfinId),
       title: detail.title,
       year: detail.year,
       overview: detail.overview,
@@ -757,12 +766,21 @@ export async function getSeriesPageDetail(jellyfinId: string, ctx: MediaUserCont
 // Детальная страница фильма: TMDB metadata + Jellyfin playback state.
 export async function getMoviePageDetail(jellyfinId: string, ctx: MediaUserContext = {}): Promise<MoviePageDetail> {
   if (!config.media.jellyfin.configured) throw new Error("Jellyfin не настроен");
-  const jf = await jellyfinItem(jellyfinId, ctx);
-  const tmdbId = Number(jf?.ProviderIds?.Tmdb) || null;
+  let itemId = jellyfinId;
+  let jf = await jellyfinItem(itemId, ctx);
+  if (!jf) {
+    const alias = await prisma.jellyfinItemAlias.findUnique({ where: { oldId: jellyfinId } });
+    if (alias) {
+      jf = await jellyfinItem(alias.itemId, ctx);
+      if (jf) itemId = alias.itemId;
+    }
+  }
+  const tmdbId = jf?.Type === "Movie" ? Number(jf.ProviderIds?.Tmdb) || null : null;
   const localizedText = await localizedMediaText("movie", { tmdbId });
   const hasJellyfinMovie = jf?.Type === "Movie";
   return {
-    jellyfinId,
+    jellyfinId: itemId,
+    seriesTarget: movieSeriesTarget(jf, itemId),
     title: String(localizedText.title ?? jf?.Name ?? "—"),
     year: jf?.ProductionYear ?? null,
     overview: localizedText.overview ?? jf?.Overview ?? null,

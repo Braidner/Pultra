@@ -136,6 +136,12 @@ model MediaTitle {
   @@index([jellyfinId])
 }
 
+// Jellyfin assigns new IDs when files move between libraries.
+model JellyfinItemAlias {
+  oldId  String @id
+  itemId String
+}
+
 model MediaTorrent {
   id           String     @id @default(cuid())
   titleId      String

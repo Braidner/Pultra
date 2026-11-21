@@ -163,6 +163,42 @@ test("refreshes continue watching after returning from a series", async ({ page 
   await expect(page.getByText("37% просмотрено")).toBeVisible();
 });
 
+test("a catalog movie found in search opens its linked series and keeps search in history", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false);
+  await page.route("**/api/media", (route) => route.fulfill({
+    json: { configured: true, tmdb: true, nowPlaying: [], downloads: [] },
+  }));
+  await page.route("**/api/media/tmdb/search?*", (route) => route.fulfill({
+    json: [{ kind: "movie", tmdbId: 700, title: "Карточка каталога", year: 2026 }],
+  }));
+  await page.route("**/api/media/title/movie/700", (route) => route.fulfill({
+    json: { ...seriesDetail, jellyfinId: "", hasFile: false, seriesTarget: { jellyfinId: "series-1" } },
+  }));
+  await page.goto("/media/discover");
+  await page.getByPlaceholder("Поиск фильмов и сериалов…").fill("Карточка");
+  await page.getByRole("button", { name: /Карточка каталога/ }).click();
+  await expect(page).toHaveURL(/\/media\/jellyfin\/series\/series-1$/);
+  await expect(page.getByText("Вторая серия", { exact: true }).first()).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/media\/discover$/);
+});
+
+test("a retired Jellyfin movie autoplay link plays the corresponding episode", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false);
+  await page.route("**/api/media/detail/movie/retired", (route) => route.fulfill({
+    json: { ...seriesDetail, hasFile: false, seriesTarget: { jellyfinId: "series-1", episodeId: "episode-2" } },
+  }));
+  const playback: string[] = [];
+  await page.route("**/api/media/play/*", (route) => {
+    playback.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: { url: null } });
+  });
+  await page.goto("/media/jellyfin/movie/retired?autoplay=1&play=retired&title=Wrong");
+  await expect(page).toHaveURL(/\/media\/jellyfin\/series\/series-1\?autoplay=1&play=episode-2$/);
+  await expect.poll(() => playback).toContain("/api/media/play/episode-2");
+  expect(playback).not.toContain("/api/media/play/retired");
+});
+
 test("marks watched episodes in the season rail", async ({ page }) => {
   const watchedDetail = {
     ...seriesDetail,

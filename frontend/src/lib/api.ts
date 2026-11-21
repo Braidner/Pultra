@@ -1656,6 +1656,7 @@ export interface SeriesPageDetail {
 }
 export interface MoviePageDetail {
   jellyfinId: string;
+  seriesTarget?: { jellyfinId: string; episodeId?: string };
   title: string;
   year: number | null;
   overview: string | null;

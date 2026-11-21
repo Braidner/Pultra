@@ -93,12 +93,30 @@ export function MediaMoviePage({
 				: getMediaTitleDetail("movie", Number(id));
 
 	useEffect(() => {
+		let active = true;
 		setD("loading");
 		setQueuedInLibrary(false);
-		fetchDetail().then((r) => setD(r));
-		getMediaLibrary().then(setLibrary);
+		fetchDetail().then((detail) => {
+			if (!active) return;
+			const target = detail?.seriesTarget;
+			if (!target) {
+				setD(detail);
+				return;
+			}
+			const query = new URLSearchParams(location.search);
+			if (query.get("autoplay") === "1" || locationState?.autoplay) {
+				if (target.episodeId) query.set("play", target.episodeId);
+				query.delete("title");
+			}
+			nav({ pathname: `/media/jellyfin/series/${encodeURIComponent(target.jellyfinId)}`, search: query.toString() }, {
+				replace: true,
+				state: locationState?.autoplay ? { ...locationState, autoplayTitle: undefined } : locationState,
+			});
+		});
+		getMediaLibrary().then((items) => { if (active) setLibrary(items); });
+		return () => { active = false; };
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [id, source]);
+	}, [id, source, location.search, locationState, nav]);
 
 	useEffect(() => {
 		if (!showPicker) return;
