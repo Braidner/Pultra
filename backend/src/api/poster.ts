@@ -8,6 +8,7 @@
 import { Router } from "express";
 import { Readable } from "node:stream";
 import { config } from "../config.js";
+import { jellyfinServiceHeaders } from "../integrations/jellyfinUsers.js";
 import {
   fetchAndStorePoster,
   getPosterCacheEntry,
@@ -84,7 +85,7 @@ posterRouter.get("/", async (req, res) => {
         ttlMs: config.posterCache.jellyfinTtlMs,
       };
       fetcher = () => fetch(url, {
-        headers: { "X-Emby-Token": config.media.jellyfin.apiKey! },
+        headers: jellyfinServiceHeaders(),
         signal: AbortSignal.timeout(15_000),
       });
     } else {

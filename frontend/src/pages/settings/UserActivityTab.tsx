@@ -61,6 +61,7 @@ export interface UserActivityAdminControls {
       role?: UserRole;
       active?: boolean;
       password?: string;
+      jellyfinPassword?: string;
       jellyfinUserId?: string | null;
     },
   ) => void;
@@ -305,8 +306,14 @@ function UserActivityRow({
               ) : (
                 <Badge variant="warn">только Jellyfin</Badge>
               )}
-              {!user.linked && user.appUserId && (
-                <Badge variant="warn">не привязан</Badge>
+              {user.jellyfinAuthStatus === "token_ok" && (
+                <Badge variant="ok">Jellyfin подключён</Badge>
+              )}
+              {user.jellyfinAuthStatus === "needs_auth" && (
+                <Badge variant="warn">Нужен вход в Jellyfin</Badge>
+              )}
+              {user.jellyfinAuthStatus === "not_linked" && (
+                <Badge variant="warn">Jellyfin не привязан</Badge>
               )}
             </div>
           </div>
@@ -471,6 +478,7 @@ function UserAdminPanel({
 }) {
   const [displayName, setDisplayName] = useState(user.displayName ?? "");
   const [password, setPassword] = useState("");
+  const [jellyfinPassword, setJellyfinPassword] = useState("");
   const [limits, setLimits] = useState({
     absolute: user.downloadLimitTotal?.toString() ?? "",
     daily: user.downloadLimitDaily?.toString() ?? "",
@@ -552,7 +560,7 @@ function UserAdminPanel({
                   variant="outline"
                   size="icon"
                   title="Сохранить пароль"
-                  disabled={password.length > 0 && password.length < 6}
+                  disabled={password.length < 6 || admin.busy === `update-${user.id}`}
                   onClick={() => {
                     if (!password) return;
                     admin.onUpdate(user.id, { password });
@@ -564,6 +572,39 @@ function UserAdminPanel({
               </div>
             </AdminField>
           </div>
+          {activity.jellyfinAuthStatus === "not_linked" && (
+            <p className="mt-3 text-cell text-ink-soft">
+              Выберите профиль Jellyfin или попросите пользователя снова войти в Pultra для автоматического подключения.
+            </p>
+          )}
+          {activity.jellyfinAuthStatus === "needs_auth" && (
+            <form
+              className="mt-3 space-y-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                admin.onUpdate(user.id, { jellyfinPassword });
+                setJellyfinPassword("");
+              }}
+            >
+              <p className="text-cell text-ink-soft">
+                Если пароли совпадают, попросите пользователя снова войти в Pultra. Иначе введите текущий пароль Jellyfin.
+                Чтобы установить одинаковый пароль в обоих сервисах, используйте поле «Новый пароль».
+              </p>
+              <AdminField label="Текущий пароль Jellyfin">
+                <div className="flex gap-2">
+                  <Input
+                    type="password"
+                    autoComplete="current-password"
+                    value={jellyfinPassword}
+                    onChange={(event) => setJellyfinPassword(event.target.value)}
+                  />
+                  <Button type="submit" variant="outline" disabled={admin.busy === `update-${user.id}`}>
+                    Подключить Jellyfin
+                  </Button>
+                </div>
+              </AdminField>
+            </form>
+          )}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"

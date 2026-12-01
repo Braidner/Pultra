@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { config } from "../config.js";
 import { prisma } from "../db/client.js";
-import { jellyfinUserHeaders } from "./jellyfinUsers.js";
+import { checkJellyfinUserResponse, jellyfinUserHeaders } from "./jellyfinUsers.js";
 
 export interface MusicTrack {
   id: string;
@@ -47,6 +47,7 @@ interface AudioItem {
 }
 
 interface MusicUser {
+  appUserId: string;
   userId: string;
   token: string;
 }
@@ -67,7 +68,7 @@ export async function linkedMusicUser(appUserId: string): Promise<MusicUser | nu
     select: { jellyfinUserId: true, jellyfinAccessToken: true },
   });
   return user?.jellyfinUserId && user.jellyfinAccessToken
-    ? { userId: user.jellyfinUserId, token: user.jellyfinAccessToken }
+    ? { appUserId, userId: user.jellyfinUserId, token: user.jellyfinAccessToken }
     : null;
 }
 
@@ -75,11 +76,12 @@ async function musicJson<T>(user: MusicUser, path: string, params: Record<string
   const url = new URL(`${config.media.jellyfin.url}${path}`);
   url.search = new URLSearchParams({ UserId: user.userId, ...params }).toString();
   const response = await fetch(url, {
-    headers: jellyfinUserHeaders(user.token), redirect: "error", signal: AbortSignal.timeout(10_000),
+    headers: jellyfinUserHeaders(user.token, user.appUserId), redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  if (response.status === 401 || response.status === 403) {
+  await checkJellyfinUserResponse(response, user.appUserId, user.token);
+  if (response.status === 403) {
     await response.body?.cancel();
-    throw new MusicAccessError(403, "Войдите повторно, чтобы подключить свою учётную запись Jellyfin");
+    throw new MusicAccessError(403, "У профиля Jellyfin нет доступа к музыке");
   }
   if (!response.ok) {
     await response.body?.cancel();
@@ -169,11 +171,13 @@ export async function visibleAudioId(user: MusicUser, requestedId: string): Prom
   throw new MusicAccessError(404, "Трек недоступен");
 }
 
-export function fetchOriginalAudio(user: MusicUser, id: string, method: string, headers: Record<string, string>, signal: AbortSignal) {
+export async function fetchOriginalAudio(user: MusicUser, id: string, method: string, headers: Record<string, string>, signal: AbortSignal) {
   const url = new URL(`${config.media.jellyfin.url}/Audio/${id}/stream`);
   url.searchParams.set("static", "true");
-  return fetch(url, {
-    method, headers: { ...jellyfinUserHeaders(user.token), "Accept-Encoding": "identity", ...headers },
+  const response = await fetch(url, {
+    method, headers: { ...jellyfinUserHeaders(user.token, user.appUserId), "Accept-Encoding": "identity", ...headers },
     signal, redirect: "error",
   });
+  await checkJellyfinUserResponse(response, user.appUserId, user.token);
+  return response;
 }

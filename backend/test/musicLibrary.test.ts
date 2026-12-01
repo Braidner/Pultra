@@ -30,6 +30,7 @@ let prisma: PrismaClient;
 let jellyfinUrl: string;
 let reloadConfig: () => unknown;
 let unavailable = false;
+let revoked = "";
 
 async function listen(server: Server) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -54,10 +55,16 @@ before(async () => {
   upstream = createServer((req, res) => {
     const url = new URL(req.url!, "http://test");
     if (unavailable) return res.writeHead(503).end("private upstream error");
-    if (url.pathname === "/Items" && url.searchParams.get("UserId") === jfEmptyUser && req.headers["x-emby-token"] === "admin-user-token") {
+    const token = req.headers.authorization?.match(/Token="([^"]+)"/)?.[1];
+    if (revoked === "library" || (revoked === "audio" && url.pathname.startsWith("/Audio/"))) {
+      return res.writeHead(401).end("private upstream error");
+    }
+    if (url.pathname === "/Items" && url.searchParams.get("UserId") === jfEmptyUser && token === "admin-user-token") {
       return res.end(JSON.stringify({ Items: [], TotalRecordCount: 0 }));
     }
-    if (req.headers["x-emby-token"] !== "linked-user-token") return res.writeHead(403).end("private upstream error");
+    if (token !== "linked-user-token" || !req.headers.authorization?.includes('DeviceId="pultra-linked"')) {
+      return res.writeHead(403).end("private upstream error");
+    }
     if (url.pathname.startsWith("/Items/") && url.searchParams.get("UserId") === jfUser) {
       const item = rows.find((row) => row.Id === url.pathname.slice("/Items/".length));
       if (!item) return res.writeHead(404).end();
@@ -198,6 +205,23 @@ test("revoking the linked account invalidates an existing audio ticket", async (
   await prisma.appUser.update({ where: { id: "linked" }, data: { active: false } });
   t.after(() => prisma.appUser.update({ where: { id: "linked" }, data: { active: true } }));
   assert.equal((await fetch(baseUrl + url)).status, 404);
+});
+
+test("revoked Jellyfin tokens are cleared and require reauthentication for library and audio", async (t) => {
+  const result = await api(`/api/music/tracks/${trackId}/play`, linked, "POST");
+  assert.equal(result.status, 200);
+  const { url } = await result.json();
+  const where = { id: "linked" };
+  const restore = () => prisma.appUser.update({ where, data: { jellyfinAccessToken: "linked-user-token" } });
+  t.after(async () => { revoked = ""; await restore(); });
+  for (const [scope, route] of [["audio", url], ["library", "/api/music/library"]]) {
+    revoked = scope;
+    const res = await api(route, linked);
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).reason, "jellyfin_auth_required");
+    assert.equal((await prisma.appUser.findUniqueOrThrow({ where })).jellyfinAccessToken, null);
+    await restore();
+  }
 });
 
 test("the dashboard can open music without Jellyfin configuration", async (t) => {

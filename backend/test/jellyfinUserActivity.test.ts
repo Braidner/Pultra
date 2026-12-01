@@ -91,6 +91,7 @@ test("builds per-user online, playback, bitrate and history activity", () => {
   assert.equal(owner.displayName, "Owner");
   assert.equal(owner.online, true);
   assert.equal(owner.linked, true);
+  assert.equal(owner.jellyfinAuthStatus, "needs_auth");
   assert.deepEqual(owner.devices, [{ name: "MacBook", client: "Jellyfin Web" }]);
   assert.equal(owner.nowPlaying[0]?.progressPct, 50);
   assert.equal(owner.nowPlaying[0]?.playMethod, "Transcode");

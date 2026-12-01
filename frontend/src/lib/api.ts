@@ -282,6 +282,7 @@ export interface JellyfinUserActivity {
   displayName: string;
   role: string | null;
   linked: boolean;
+  jellyfinAuthStatus: AppUser["jellyfinAuthStatus"] | null;
   active: boolean;
   online: boolean;
   lastSeenAt: string | null;
@@ -391,6 +392,7 @@ export async function updateUser(
   input: Partial<Pick<AppUser, "displayName" | "role" | "active">> & {
     password?: string;
     jellyfinUserId?: string | null;
+    jellyfinPassword?: string;
   },
 ): Promise<AppUser> {
   const res = await apiFetch(`/api/settings/users/${id}`, {

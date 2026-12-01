@@ -1,12 +1,17 @@
 import bcrypt from "bcryptjs";
 import type { AppUser } from "@prisma/client";
 import { prisma } from "../db/client.js";
+import { config } from "../config.js";
+import { log } from "../logger.js";
 import {
   authenticateJellyfinUser,
   ensureJellyfinUser,
+  getJellyfinAuthStatus,
+  hasJellyfinSession,
   jellyfinUsernameById,
-  refreshJellyfinAccessTokenForUser,
+  invalidateJellyfinToken,
   setJellyfinPassword,
+  type JellyfinAuthStatus,
 } from "../integrations/jellyfinUsers.js";
 
 export type UserRole = "admin" | "media";
@@ -19,7 +24,7 @@ export interface PublicUser {
   role: UserRole;
   approvalStatus: UserApprovalStatus;
   jellyfinUserId: string | null;
-  jellyfinAuthStatus: "not_linked" | "token_ok" | "needs_auth";
+  jellyfinAuthStatus: JellyfinAuthStatus;
   downloadLimitTotal: number | null;
   downloadLimitDaily: number | null;
   downloadLimitWeekly: number | null;
@@ -30,6 +35,17 @@ export interface PublicUser {
 
 const ROLES = new Set<UserRole>(["admin", "media"]);
 const APPROVAL_STATUSES = new Set<UserApprovalStatus>(["pending", "approved"]);
+
+interface UserUpdateInput {
+  displayName?: string | null;
+  role?: UserRole;
+  active?: boolean;
+  password?: string;
+  jellyfinPassword?: string;
+  jellyfinUserId?: string | null;
+}
+
+const pendingUserUpdates = new Map<string, Promise<PublicUser>>();
 
 export function isUserRole(value: unknown): value is UserRole {
   return typeof value === "string" && ROLES.has(value as UserRole);
@@ -47,11 +63,7 @@ export function toPublicUser(user: AppUser): PublicUser {
     role: isUserRole(user.role) ? user.role : "media",
     approvalStatus: isApprovalStatus(user.approvalStatus) ? user.approvalStatus : "approved",
     jellyfinUserId: user.jellyfinUserId,
-    jellyfinAuthStatus: !user.jellyfinUserId
-      ? "not_linked"
-      : user.jellyfinAccessToken
-        ? "token_ok"
-        : "needs_auth",
+    jellyfinAuthStatus: getJellyfinAuthStatus(user.jellyfinUserId, Boolean(user.jellyfinAccessToken)),
     downloadLimitTotal: user.downloadLimitTotal,
     downloadLimitDaily: user.downloadLimitDaily,
     downloadLimitWeekly: user.downloadLimitWeekly,
@@ -112,11 +124,6 @@ export async function createUser(input: {
   if (await prisma.appUser.findUnique({ where: { username }, select: { id: true } })) {
     throw new Error("username already exists");
   }
-  const jellyfinUser = await ensureJellyfinUser({ username, password: input.password });
-  const jellyfinAuth = jellyfinUser
-    ? await authenticateJellyfinUser({ username: jellyfinUser.name, password: input.password })
-    : null;
-
   const user = await prisma.appUser.create({
     data: {
       username,
@@ -124,12 +131,11 @@ export async function createUser(input: {
       passwordHash: await bcrypt.hash(input.password, 10),
       role: input.role,
       approvalStatus: "approved",
-      jellyfinUserId: jellyfinAuth?.userId ?? jellyfinUser?.id ?? null,
-      jellyfinAccessToken: jellyfinAuth?.accessToken ?? null,
       active: true,
     },
   });
-  return toPublicUser(user);
+  await refreshUserJellyfinTokenOnLogin(user, input.password);
+  return toPublicUser(await prisma.appUser.findUniqueOrThrow({ where: { id: user.id } }));
 }
 
 export async function createPendingUser(input: {
@@ -170,19 +176,27 @@ export async function approveUser(id: string, role: UserRole): Promise<PublicUse
       active: true,
     },
   });
+  if (config.media.jellyfin.configured) {
+    // The registration stores a bcrypt hash. Provision on the first approved login.
+    log.info("jellyfin-auth", `Jellyfin sync scheduled for the next sign-in of approved Pultra user ${id}`);
+  }
   return toPublicUser(user);
 }
 
-export async function updateUser(
-  id: string,
-  input: {
-    displayName?: string | null;
-    role?: UserRole;
-    active?: boolean;
-    password?: string;
-    jellyfinUserId?: string | null;
-  },
-): Promise<PublicUser> {
+export async function updateUser(id: string, input: UserUpdateInput): Promise<PublicUser> {
+  // Keep the Jellyfin password change and the local commit together when admins save concurrently.
+  const previous = pendingUserUpdates.get(id) ?? Promise.resolve();
+  const apply = () => applyUserUpdate(id, input);
+  const update = previous.then(apply, apply);
+  pendingUserUpdates.set(id, update);
+  try {
+    return await update;
+  } finally {
+    if (pendingUserUpdates.get(id) === update) pendingUserUpdates.delete(id);
+  }
+}
+
+async function applyUserUpdate(id: string, input: UserUpdateInput): Promise<PublicUser> {
   const current = await prisma.appUser.findUnique({ where: { id } });
   if (!current) throw new Error("user not found");
 
@@ -190,23 +204,37 @@ export async function updateUser(
   const nextActive = input.active ?? current.active;
   await assertKeepsActiveAdmin(current.id, nextRole, nextActive);
 
+  const passwordHash = input.password ? await bcrypt.hash(assertPassword(input.password), 10) : undefined;
+  const jellyfinUserId = input.jellyfinUserId === undefined ? current.jellyfinUserId : input.jellyfinUserId || null;
+  const changedLink = jellyfinUserId !== current.jellyfinUserId;
   let nextJellyfinAccessToken: string | null | undefined;
-  let nextJellyfinUserId: string | null | undefined;
-  if (input.jellyfinUserId !== undefined) {
-    nextJellyfinUserId = input.jellyfinUserId || null;
-    nextJellyfinAccessToken = null;
-  }
+  if (changedLink) nextJellyfinAccessToken = null;
 
-  if (input.password && (nextJellyfinUserId ?? current.jellyfinUserId)) {
-    const jellyfinUserId = nextJellyfinUserId ?? current.jellyfinUserId;
-    if (jellyfinUserId) {
-      await setJellyfinPassword(jellyfinUserId, input.password);
-      const jellyfinUsername = await jellyfinUsernameById(jellyfinUserId);
-      const auth = jellyfinUsername
-        ? await authenticateJellyfinUser({ username: jellyfinUsername, password: input.password })
-        : null;
-      nextJellyfinUserId = auth?.userId ?? jellyfinUserId;
-      nextJellyfinAccessToken = auth?.accessToken ?? null;
+  if (input.jellyfinPassword !== undefined && (!jellyfinUserId || input.password || !config.media.jellyfin.configured)) {
+    throw new Error("Для входа в Jellyfin выберите профиль и введите его текущий пароль отдельно");
+  }
+  if (jellyfinUserId && config.media.jellyfin.configured && (changedLink || input.password || input.jellyfinPassword !== undefined)) {
+    try {
+      const username = await jellyfinUsernameById(jellyfinUserId);
+      if (!username) throw new Error("Профиль Jellyfin не найден");
+      if (input.password) {
+        await setJellyfinPassword(jellyfinUserId, input.password);
+        // Jellyfin revokes the user's other sessions when it installs the new password.
+        if (!changedLink && current.jellyfinAccessToken) {
+          await invalidateJellyfinToken(id, current.jellyfinAccessToken);
+        }
+        nextJellyfinAccessToken = null;
+        const auth = await authenticateLinkedUser(id, jellyfinUserId, username, input.password).catch(() => null);
+        if (auth) nextJellyfinAccessToken = auth.accessToken;
+        else log.warn("jellyfin-auth", `Password synced but Jellyfin sign-in failed for Pultra user ${id}`);
+      } else if (input.jellyfinPassword !== undefined) {
+        const auth = await authenticateLinkedUser(id, jellyfinUserId, username, input.jellyfinPassword);
+        if (!auth) throw new Error("Jellyfin не принял пароль выбранного профиля");
+        nextJellyfinAccessToken = auth.accessToken;
+      }
+    } catch (error) {
+      log.warn("jellyfin-auth", `Jellyfin settings sync failed for Pultra user ${id}`);
+      throw error;
     }
   }
 
@@ -218,36 +246,45 @@ export async function updateUser(
         : {}),
       ...(input.role ? { role: input.role } : {}),
       ...(input.active !== undefined ? { active: input.active } : {}),
-      ...(nextJellyfinUserId !== undefined ? { jellyfinUserId: nextJellyfinUserId } : {}),
+      ...(changedLink ? { jellyfinUserId } : {}),
       ...(nextJellyfinAccessToken !== undefined ? { jellyfinAccessToken: nextJellyfinAccessToken } : {}),
-      ...(input.password
-        ? { passwordHash: await bcrypt.hash(assertPassword(input.password), 10) }
-        : {}),
+      ...(passwordHash ? { passwordHash } : {}),
     },
   });
+  if (changedLink || nextJellyfinAccessToken) {
+    log.info("jellyfin-auth", `Jellyfin status for Pultra user ${id} is ${toPublicUser(user).jellyfinAuthStatus}`);
+  }
   return toPublicUser(user);
 }
 
+async function authenticateLinkedUser(appUserId: string, jellyfinUserId: string, username: string, password: string) {
+  const auth = await authenticateJellyfinUser({ appUserId, username, password });
+  return auth?.userId === jellyfinUserId ? auth : null;
+}
+
 export async function refreshUserJellyfinTokenOnLogin(user: AppUser, password: string): Promise<void> {
-  if (!user.jellyfinUserId) {
-    await (async () => {
-      const jellyfinUser = await ensureJellyfinUser({ username: user.username, password });
-      const auth = jellyfinUser
-        ? await authenticateJellyfinUser({ username: jellyfinUser.name, password })
-        : null;
-      if (jellyfinUser) {
-        await prisma.appUser.update({
-          where: { id: user.id },
-          data: {
-            jellyfinUserId: auth?.userId ?? jellyfinUser.id,
-            jellyfinAccessToken: auth?.accessToken ?? null,
-          },
-        });
-      }
-    })().catch(() => {});
-    return;
+  if (!config.media.jellyfin.configured) return;
+  try {
+    // The user may have linked a Jellyfin account with a different password.
+    if (user.jellyfinUserId && user.jellyfinAccessToken
+      && await hasJellyfinSession(user.id, user.jellyfinUserId, user.jellyfinAccessToken)) return;
+    const jellyfinUser = user.jellyfinUserId
+      ? { id: user.jellyfinUserId, name: await jellyfinUsernameById(user.jellyfinUserId) }
+      : await ensureJellyfinUser({ username: user.username, password });
+    const auth = jellyfinUser?.name
+      ? await authenticateLinkedUser(user.id, jellyfinUser.id, jellyfinUser.name, password)
+      : null;
+    if (!auth) {
+      log.warn("jellyfin-auth", `Jellyfin profile not found or credentials rejected for Pultra user ${user.id}`);
+      return;
+    }
+    await prisma.appUser.updateMany({
+      where: { id: user.id, jellyfinUserId: user.jellyfinUserId, passwordHash: user.passwordHash, active: true },
+      data: { jellyfinUserId: auth.userId, jellyfinAccessToken: auth.accessToken },
+    });
+  } catch {
+    log.warn("jellyfin-auth", `Could not refresh the Jellyfin session for Pultra user ${user.id}`);
   }
-  await refreshJellyfinAccessTokenForUser({ appUserId: user.id, password }).catch(() => {});
 }
 
 export async function deleteUser(id: string): Promise<void> {
