@@ -114,7 +114,7 @@ settingsRouter.post("/users/:id/approve", async (req, res) => {
 });
 
 settingsRouter.put("/users/:id", async (req, res) => {
-  const { displayName, role, active, password, jellyfinUserId } = req.body ?? {};
+  const { displayName, role, active, password, jellyfinPassword, jellyfinUserId } = req.body ?? {};
   if (role !== undefined && !isUserRole(role)) {
     return res.status(400).json({ error: "invalid role" });
   }
@@ -123,6 +123,9 @@ settingsRouter.put("/users/:id", async (req, res) => {
   }
   if (password !== undefined && typeof password !== "string") {
     return res.status(400).json({ error: "invalid password" });
+  }
+  if (jellyfinPassword !== undefined && typeof jellyfinPassword !== "string") {
+    return res.status(400).json({ error: "invalid Jellyfin password" });
   }
   if (jellyfinUserId !== undefined && typeof jellyfinUserId !== "string" && jellyfinUserId !== null) {
     return res.status(400).json({ error: "invalid jellyfin user id" });
@@ -133,6 +136,7 @@ settingsRouter.put("/users/:id", async (req, res) => {
       role,
       active,
       password: password || undefined,
+      jellyfinPassword,
       jellyfinUserId,
     });
     res.json(user);

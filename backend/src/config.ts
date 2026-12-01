@@ -138,7 +138,7 @@ function buildConfig() {
 
     media: {
       jellyfin: {
-        url: env("JELLYFIN_URL"),
+        url: env("JELLYFIN_URL")?.replace(/\/+$/, ""),
         apiKey: env("JELLYFIN_API_KEY"),
         get configured() { return Boolean(this.url && this.apiKey); },
       },

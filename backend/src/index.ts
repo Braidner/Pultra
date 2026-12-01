@@ -6,7 +6,7 @@ import { authRouter } from "./api/auth.js";
 import { musicTasteRouter } from "./api/musicTaste.js";
 import { versionRouter } from "./api/version.js";
 import { posterRouter } from "./api/poster.js";
-import { jellyfinGatewayRouter } from "./api/jellyfinGateway.js";
+import { attachJellyfinGatewayUpgrade, jellyfinGatewayRouter } from "./api/jellyfinGateway.js";
 import { torrserverStreamRouter } from "./api/torrserverStream.js";
 import { jellyfinDownloadRouter } from "./api/jellyfinDownload.js";
 import { musicLibraryRouter, musicStreamRouter } from "./api/musicLibrary.js";
@@ -18,6 +18,8 @@ import { startPosterCacheCleanup } from "./integrations/posterCache.js";
 
 const app = express();
 app.use(cors());
+// Native Jellyfin clients send their own credentials and request bodies.
+app.use("/jf", jellyfinGatewayRouter);
 // Authenticate before parsing a potentially large playlist import.
 app.use("/api/music/taste", jwtAuth, musicTasteRouter);
 app.use(express.json());
@@ -50,10 +52,6 @@ app.use("/api/media/torrserver/stream", torrserverStreamRouter);
 app.use("/api/media/file", jellyfinDownloadRouter);
 app.use("/api/music/stream", musicStreamRouter);
 
-// Jellyfin-compatible gateway for native clients. It intentionally lives outside
-// /api because Jellyfin clients expect server endpoints at the configured base URL.
-app.use("/jf", jellyfinGatewayRouter);
-
 // All other /api routes require valid JWT
 app.use("/api", jwtAuth);
 app.use("/api/music", musicLibraryRouter);
@@ -62,7 +60,7 @@ app.use("/api", apiRouter);
 // MCP Streamable HTTP — own auth + Origin guard inside mcpRouter
 app.use("/mcp", mcpRouter);
 
-app.listen(config.backendPort, () => {
+const server = app.listen(config.backendPort, () => {
   console.log(
     `[pultra] backend listening on :${config.backendPort} (${config.nodeEnv})`,
   );
@@ -70,3 +68,4 @@ app.listen(config.backendPort, () => {
   startMusicDownloadMonitor();
   startPosterCacheCleanup();
 });
+attachJellyfinGatewayUpgrade(server);

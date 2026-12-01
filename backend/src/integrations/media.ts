@@ -6,7 +6,7 @@
 
 import { config } from "../config.js";
 import { prisma } from "../db/client.js";
-import { jellyfinUserHeaders } from "./jellyfinUsers.js";
+import { checkJellyfinUserResponse, jellyfinServiceHeaders as jfHeaders, jellyfinUserHeaders } from "./jellyfinUsers.js";
 import { tmdbDetails, tmdbFindByTvdb, tmdbSeason, tmdbTvSeasons, tmdbTvToTvdb } from "./tmdb.js";
 import { request } from "undici";
 
@@ -56,6 +56,18 @@ export interface MediaUserContext {
 export interface JellyfinPlaybackContext {
   userId: string;
   accessToken: string | null;
+}
+
+function playbackHeaders(user: JellyfinPlaybackContext | null, ctx: MediaUserContext) {
+  return user?.accessToken && ctx.appUserId
+    ? jellyfinUserHeaders(user.accessToken, ctx.appUserId)
+    : jfHeaders();
+}
+
+async function checkPlaybackResponse(res: Response, user: JellyfinPlaybackContext | null, ctx: MediaUserContext) {
+  if (user?.accessToken && ctx.appUserId) {
+    await checkJellyfinUserResponse(res, ctx.appUserId, user.accessToken);
+  }
 }
 
 export interface PlaybackPathInfo {
@@ -242,10 +254,6 @@ interface JfSession {
     RunTimeTicks?: number;
   };
   PlayState?: { PositionTicks?: number };
-}
-
-function jfHeaders(): Record<string, string> {
-  return { "X-Emby-Token": config.media.jellyfin.apiKey! };
 }
 
 function ticksFromSeconds(seconds?: number | null): number {
@@ -875,7 +883,7 @@ export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}
   const res = await fetch(url, {
     method: "POST",
     headers: {
-      ...(playbackContext?.accessToken ? jellyfinUserHeaders(playbackContext.accessToken) : jfHeaders()),
+      ...playbackHeaders(playbackContext, ctx),
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -884,6 +892,7 @@ export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}
     }),
     signal: AbortSignal.timeout(10_000),
   });
+  await checkPlaybackResponse(res, playbackContext, ctx);
   if (!res.ok) throw new Error(`Jellyfin PlaybackInfo responded ${res.status}`);
   const info = (await res.json()) as {
     PlaySessionId?: string;
@@ -944,14 +953,15 @@ export async function reportPlaybackEvent(
   };
   const res = await fetch(`${config.media.jellyfin.url}${path}`, {
     method: "POST",
-    headers: { ...jellyfinUserHeaders(playbackContext.accessToken), "Content-Type": "application/json" },
+    headers: { ...playbackHeaders(playbackContext, ctx), "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(8_000),
   });
+  await checkPlaybackResponse(res, playbackContext, ctx);
   if (!res.ok && res.status !== 204) throw new Error(`Jellyfin playback ${kind} responded ${res.status}`);
   await updateJellyfinUserDataProgress(
-    playbackContext.userId,
-    playbackContext.accessToken,
+    playbackContext,
+    ctx,
     input.itemId,
     input.positionSeconds,
     input.durationSeconds,
@@ -960,8 +970,8 @@ export async function reportPlaybackEvent(
 }
 
 async function updateJellyfinUserDataProgress(
-  userId: string,
-  accessToken: string,
+  user: JellyfinPlaybackContext,
+  ctx: MediaUserContext,
   itemId: string,
   positionSeconds?: number | null,
   durationSeconds?: number | null,
@@ -978,12 +988,13 @@ async function updateJellyfinUserDataProgress(
     Played: played,
     LastPlayedDate: new Date().toISOString(),
   };
-  const res = await fetch(`${config.media.jellyfin.url}/UserItems/${encodeURIComponent(itemId)}/UserData?userId=${encodeURIComponent(userId)}`, {
+  const res = await fetch(`${config.media.jellyfin.url}/UserItems/${encodeURIComponent(itemId)}/UserData?userId=${encodeURIComponent(user.userId)}`, {
     method: "POST",
-    headers: { ...jellyfinUserHeaders(accessToken), "Content-Type": "application/json" },
+    headers: { ...playbackHeaders(user, ctx), "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(8_000),
   });
+  await checkPlaybackResponse(res, user, ctx);
   if (!res.ok) throw new Error(`Jellyfin UserData progress responded ${res.status}`);
 }
 
@@ -1048,8 +1059,9 @@ export async function canUseVideoTransport(itemId: string, ctx: MediaUserContext
   const user = await jellyfinPlaybackContext(ctx);
   const url = new URL(config.media.jellyfin.url + "/Items/" + itemId);
   if (user?.userId) url.searchParams.set("UserId", user.userId);
-  const res = await fetch(url, {headers: user?.accessToken ? jellyfinUserHeaders(user.accessToken) : jfHeaders(),
+  const res = await fetch(url, { headers: playbackHeaders(user, ctx),
     signal: AbortSignal.timeout(8000), redirect: "error"});
+  await checkPlaybackResponse(res, user, ctx);
   if (!res.ok) { await res.body?.cancel(); return false; }
   const item = await res.json() as { MediaType?: string; Type?: string; PlayAccess?: string };
   if (item.MediaType !== "Video" || item.PlayAccess === "None") return false;
@@ -1067,8 +1079,10 @@ export async function jellyfinProxy(subpath: string, query: URLSearchParams, ctx
     if (!/^(api_key|apikey|x-emby-token|access_token|userid)$/i.test(k)) url.searchParams.append(k, v);
   }
   const user = await jellyfinPlaybackContext(ctx);
-  return fetch(url, { headers: user?.accessToken ? jellyfinUserHeaders(user.accessToken) : jfHeaders(),
+  const upstream = await fetch(url, { headers: playbackHeaders(user, ctx),
     signal: AbortSignal.timeout(30_000), redirect: "error" });
+  await checkPlaybackResponse(upstream, user, ctx);
+  return upstream;
 }
 
 // Оригинальный файл из Jellyfin для браузерного download endpoint. Здесь намеренно

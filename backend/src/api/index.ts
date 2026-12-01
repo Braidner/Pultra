@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { Readable } from "node:stream";
 import { prisma } from "../db/client.js";
 import { config } from "../config.js";
+import { JellyfinAuthRequired } from "../integrations/jellyfinUsers.js";
 import { tasksRouter } from "./tasks.js";
 import { canControlLegacyTorrent } from "../integrations/musicReleases.js";
 import { musicReleasesRouter } from "./musicReleases.js";
@@ -631,11 +632,16 @@ apiRouter.get("/media/discover/detail/movie/:id", async (req, res) => {
 });
 
 // Путь воспроизведения (HLS) для элемента — под наш прокси, без api_key.
+function sendJellyfinAuthRequired(res: Response, error: JellyfinAuthRequired) {
+  return res.status(403).json({ error: error.message, reason: error.reason });
+}
+
 apiRouter.get("/media/play/:id", async (req, res) => {
   if (!config.media.jellyfin.configured) return res.status(503).json({ configured: false });
   try {
     res.json(await getPlaybackPath(req.params.id, mediaUserContext(res)));
   } catch (e) {
+    if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
     logRouteError("jellyfin", req, e);
     res.status(502).json({ error: String(e) });
   }
@@ -650,6 +656,7 @@ apiRouter.post("/media/download/:id/ticket", async (req, res) => {
     const ticket = createJellyfinDownloadTicket(req.params.id);
     res.json({ url: `/api/media/file/${ticket}` });
   } catch (e) {
+    if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
     res.status(400).json({ error: String(e) });
   }
 });
@@ -679,6 +686,7 @@ async function handlePlaybackEvent(
     );
     res.json({ ok: true, ...result });
   } catch (e) {
+    if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
     logRouteError("jellyfin", req, e, { playbackEvent: kind });
     res.status(502).json({ error: String(e) });
   }
@@ -1234,6 +1242,7 @@ apiRouter.all("/media/jellyfin/*", async (req, res) => {
     if (!upstream.body) return res.end();
     Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
   } catch (e) {
+    if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
     logRouteError("jellyfin", req, e, { subpath });
     res.status(502).json({ error: String(e) });
   }

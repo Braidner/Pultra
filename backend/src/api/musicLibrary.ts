@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Router, type Response } from "express";
 import { config } from "../config.js";
+import { JellyfinAuthRequired } from "../integrations/jellyfinUsers.js";
 import { fetchOriginalAudio, getMusicLibrary, linkedMusicUser, MusicAccessError, visibleAudioId } from "../integrations/musicLibrary.js";
 
 export const musicLibraryRouter = Router();
@@ -31,6 +32,7 @@ function issueTicket(appUserId: string, jellyfinUserId: string, itemId: string) 
 }
 
 function musicError(res: Response, error: unknown) {
+  if (error instanceof JellyfinAuthRequired) return res.status(403).json({ error: error.message, reason: error.reason });
   if (error instanceof MusicAccessError) return res.status(error.status).json({ error: error.message });
   return res.status(502).json({ error: "Не удалось получить музыку из Jellyfin" });
 }
@@ -97,7 +99,10 @@ musicStreamRouter.get("/:ticket", async (req, res) => {
     if (!upstream.body) return res.end();
     await pipeline(Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]), res);
   } catch (error) {
-    if (!res.headersSent && !res.destroyed) res.status(error instanceof MusicAccessError ? 404 : 502).end();
+    if (!res.headersSent && !res.destroyed) {
+      if (error instanceof JellyfinAuthRequired) return musicError(res, error);
+      res.status(error instanceof MusicAccessError ? 404 : 502).end();
+    }
     else if (!res.destroyed) res.destroy();
   } finally {
     res.off("close", cancel);

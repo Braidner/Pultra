@@ -159,6 +159,8 @@ test("admin approves a pending user and assigns a role", async ({ page }) => {
 test("admin sees live Jellyfin activity and recent viewing history", async ({ page }) => {
   let resetPeriod = "";
   let savedWeeklyLimit: number | null = null;
+  let jellyfinAuthStatus = "needs_auth";
+  let submittedJellyfinPassword = "";
   await page.addInitScript(() => {
     window.localStorage.setItem("mc-auth-token", "test-token");
   });
@@ -235,7 +237,7 @@ test("admin sees live Jellyfin activity and recent viewing history", async ({ pa
           role: "admin",
           approvalStatus: "approved",
           jellyfinUserId: "jf-admin",
-          jellyfinAuthStatus: "token_ok",
+          jellyfinAuthStatus,
           downloadLimitTotal: null,
           downloadLimitDaily: 5,
           downloadLimitWeekly: 12,
@@ -262,6 +264,7 @@ test("admin sees live Jellyfin activity and recent viewing history", async ({ pa
             displayName: "Алексей",
             role: "admin",
             linked: true,
+            jellyfinAuthStatus,
             online: true,
             lastSeenAt: "2026-07-24T12:30:40.000Z",
             liveBitrate: 8_000_000,
@@ -335,6 +338,7 @@ test("admin sees live Jellyfin activity and recent viewing history", async ({ pa
             displayName: "Гость",
             role: null,
             linked: false,
+            jellyfinAuthStatus: null,
             online: false,
             lastSeenAt: null,
             liveBitrate: 0,
@@ -347,6 +351,12 @@ test("admin sees live Jellyfin activity and recent viewing history", async ({ pa
       }),
     }),
   );
+  await page.route("**/api/settings/users/admin-1", async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    submittedJellyfinPassword = route.request().postDataJSON().jellyfinPassword;
+    jellyfinAuthStatus = "token_ok";
+    await route.fulfill({ json: { jellyfinAuthStatus } });
+  });
   await page.route("**/api/settings/users/admin-1/download-limits/daily/reset", async (route) => {
     resetPeriod = "daily";
     await route.fulfill({
@@ -385,6 +395,7 @@ test("admin sees live Jellyfin activity and recent viewing history", async ({ pa
   await expect(page.getByText("Разделение").first()).toBeVisible();
   await expect(page.getByText("Apple TV · Jellyfin tvOS")).toBeVisible();
   await expect(page.getByText("только Jellyfin")).toBeVisible();
+  await expect(page.getByText("Нужен вход в Jellyfin")).toBeVisible();
   await expect(page.getByText("3 загрузок доступно")).toBeVisible();
 
   await page.getByRole("button", { name: /Недавние просмотры/ }).first().click();
@@ -392,6 +403,10 @@ test("admin sees live Jellyfin activity and recent viewing history", async ({ pa
   await expect(page.getByText("просмотрено")).toBeVisible();
 
   await page.getByRole("button", { name: "Управление" }).click();
+  await page.getByLabel("Текущий пароль Jellyfin").fill("test Jellyfin password");
+  await page.getByRole("button", { name: "Подключить Jellyfin" }).click();
+  await expect(page.getByText("Jellyfin подключён")).toBeVisible();
+  expect(submittedJellyfinPassword).toBe("test Jellyfin password");
   await expect(page.getByText("Лимиты загрузок")).toBeVisible();
   await expect(page.getByText("2 из 5")).toBeVisible();
   await page.getByRole("button", { name: "Сбросить дневной счётчик" }).click();

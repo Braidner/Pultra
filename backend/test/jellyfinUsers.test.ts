@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test, type TestContext } from "node:test";
+
+const temp = mkdtempSync(join(tmpdir(), "pultra-jellyfin-auth-"));
+const database = join(temp, "test.db");
+process.env.DATABASE_URL = `file:${database}`;
+process.env.ENV_FILE_PATH = join(temp, "no-overrides");
+process.env.JELLYFIN_URL = " https://jellyfin.test/base/// ";
+process.env.JELLYFIN_API_KEY = "test-service-key";
+const migrations = new URL("../prisma/migrations/", import.meta.url);
+for (const entry of readdirSync(migrations, { withFileTypes: true }).filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+  execFileSync("sqlite3", [database], { input: readFileSync(new URL(`${entry.name}/migration.sql`, migrations)) });
+}
+const { config } = await import("../src/config.js");
+const { prisma } = await import("../src/db/client.js");
+const {
+  authenticateJellyfinUser, checkJellyfinUserResponse, ensureJellyfinUser,
+  JellyfinAuthRequired, jellyfinUserHeaders, setJellyfinPassword,
+} = await import("../src/integrations/jellyfinUsers.js");
+const { approveUser, createPendingUser, createUser, refreshUserJellyfinTokenOnLogin, updateUser, verifyUserCredentials } =
+  await import("../src/auth/users.js");
+const { getPlaybackPath, canUseVideoTransport, jellyfinProxy, reportPlaybackEvent } =
+  await import("../src/integrations/media.js");
+
+after(async () => {
+  await prisma.$disconnect();
+  rmSync(temp, { recursive: true, force: true });
+});
+
+type RequestDetails = {
+  url: string; method?: string; headers: Headers; body?: Record<string, unknown>;
+};
+
+function mockJellyfin(t: TestContext, reply: (req: RequestDetails) => Response) {
+  const requests: RequestDetails[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string | URL, init?: RequestInit) => {
+    const request = {
+      url: String(url), method: init?.method, headers: new Headers(init?.headers),
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    };
+    requests.push(request);
+    return reply(request);
+  });
+  return requests;
+}
+
+const jellyfinRoot = "https://jellyfin.test/base";
+const serviceHeader = 'MediaBrowser Token="test-service-key"';
+const noContent = () => new Response(null, { status: 204 });
+
+test("login normalizes the configured base URL, uses per-user DeviceIds and omits an empty token", async (t) => {
+  assert.equal(config.media.jellyfin.url, jellyfinRoot);
+  const requests = mockJellyfin(t, () => Response.json({
+    User: { Id: "jf-id", Name: "Media User" }, AccessToken: "new-session",
+  }));
+  for (const appUserId of ["first", "second"]) {
+    const auth = await authenticateJellyfinUser({ appUserId, username: "Media User", password: "some password" });
+    assert.deepEqual(auth, { userId: "jf-id", username: "Media User", accessToken: "new-session" });
+    const req = requests.at(-1)!;
+    assert.equal(req.url, jellyfinRoot + "/Users/AuthenticateByName");
+    assert.equal(req.method, "POST");
+    assert.deepEqual(req.body, { Username: "Media User", Pw: "some password" });
+    const header = req.headers.get("authorization")!;
+    assert.match(header, new RegExp(`DeviceId="pultra-${appUserId}"`));
+    assert.doesNotMatch(header, /Token=/i);
+    assert.equal(req.headers.has("x-emby-authorization"), false);
+    assert.equal(req.headers.has("x-emby-token"), false);
+    assert.equal(jellyfinUserHeaders("new-session", appUserId).Authorization, header + ', Token="new-session"');
+  }
+});
+
+test("login distinguishes denied credentials from an upstream failure", async (t) => {
+  let status = 401;
+  mockJellyfin(t, () => new Response("upstream credentials must never leak", { status }));
+  const input = { appUserId: "first", username: "name", password: "secret" };
+  assert.equal(await authenticateJellyfinUser(input), null);
+  status = 403;
+  assert.equal(await authenticateJellyfinUser(input), null);
+  status = 500;
+  await assert.rejects(authenticateJellyfinUser(input), { message: "Jellyfin AuthenticateByName responded 500" });
+});
+
+test("ensure reuses an existing profile without replacing its password", async (t) => {
+  const requests = mockJellyfin(t, () => Response.json([{ Id: "existing", Name: "Main User" }]));
+  assert.deepEqual(await ensureJellyfinUser({ username: "main USER", password: "local password" }), { id: "existing", name: "Main User" });
+  assert.deepEqual(requests.map((r) => r.url), [jellyfinRoot + "/Users"]);
+  assert.equal(requests[0].headers.get("authorization"), serviceHeader);
+});
+
+test("ensure creates a Jellyfin profile with its password and configures the default policy", async (t) => {
+  const requests = mockJellyfin(t, ({ url }) => {
+    if (url.endsWith("/Users")) return Response.json([]);
+    if (url.endsWith("/New")) return Response.json({ Id: "created", Name: "viewer" });
+    if (url.endsWith("/created")) return Response.json({ Policy: { EnableRemoteAccess: true } });
+    return noContent();
+  });
+  assert.deepEqual(await ensureJellyfinUser({ username: "viewer", password: "secret" }), { id: "created", name: "viewer" });
+  assert.deepEqual(requests.map((r) => r.url.slice(jellyfinRoot.length)), ["/Users", "/Users/New", "/Users/created", "/Users/created/Policy"]);
+  assert.deepEqual(requests[1].body, { Name: "viewer", Password: "secret" });
+  assert.deepEqual(requests[3].body, {
+    EnableRemoteAccess: true, IsAdministrator: false, IsDisabled: false,
+    EnableAllFolders: true, EnableMediaPlayback: true, EnableLiveTvAccess: false,
+  });
+  for (const req of requests) assert.equal(req.headers.get("authorization"), serviceHeader);
+});
+
+test("password reset uses a verified admin session for both steps", async (t) => {
+  await prisma.appUser.create({ data: {
+    id: "administrator", username: "admin", role: "admin", passwordHash: "unused",
+    jellyfinUserId: "jf-admin", jellyfinAccessToken: "admin-session",
+  } });
+  t.after(() => prisma.appUser.delete({ where: { id: "administrator" } }));
+  const requests = mockJellyfin(t, ({ url }) => url.endsWith("/Users/Me")
+    ? Response.json({ Id: "jf-admin", Policy: { IsAdministrator: true } }) : noContent());
+  await setJellyfinPassword("target", "new password");
+  assert.deepEqual(requests.map((r) => r.url.slice(jellyfinRoot.length)), ["/Users/Me", "/Users/target/Password", "/Users/target/Password"]);
+  assert.deepEqual(requests.slice(1).map((r) => r.body), [{ ResetPassword: true }, { CurrentPw: "", NewPw: "new password" }]);
+  for (const req of requests) assert.equal(req.headers.get("authorization"), jellyfinUserHeaders("admin-session", "administrator").Authorization);
+});
+
+test("an expired admin session is invalidated and falls back to the API key", async (t) => {
+  await prisma.appUser.create({ data: {
+    id: "expired", username: "expired", role: "admin", passwordHash: "unused",
+    jellyfinUserId: "jf-admin", jellyfinAccessToken: "old-session",
+  } });
+  t.after(() => prisma.appUser.delete({ where: { id: "expired" } }));
+  const requests = mockJellyfin(t, ({ url }) => url.endsWith("/Users/Me") ? new Response(null, { status: 401 }) : noContent());
+  await setJellyfinPassword("target", "new password");
+  assert.equal((await prisma.appUser.findUniqueOrThrow({ where: { id: "expired" } })).jellyfinAccessToken, null);
+  assert.deepEqual(requests.slice(1).map((r) => r.headers.get("authorization")), [serviceHeader, serviceHeader]);
+});
+
+test("password errors distinguish a rejected reset from a partial change", async (t) => {
+  let rejectReset = true;
+  const requests = mockJellyfin(t, ({ body }) => {
+    if (body?.ResetPassword) return rejectReset ? new Response("private", { status: 403 }) : noContent();
+    return new Response("private", { status: 400 });
+  });
+  await assert.rejects(setJellyfinPassword("target", "new password"), /сброс пароля \(HTTP 403\)/);
+  assert.equal(requests.length, 1);
+  rejectReset = false;
+  await assert.rejects(setJellyfinPassword("target", "new password"), /сбросил пароль.*\(HTTP 400\)/);
+  assert.equal(requests.length, 3);
+});
+
+test("a stale 401 leaves a newer token intact and the current 401 clears it", async (t) => {
+  await prisma.appUser.create({ data: { id: "viewer", username: "viewer", passwordHash: "unused",
+    jellyfinUserId: "jf-viewer", jellyfinAccessToken: "newer" } });
+  t.after(() => prisma.appUser.delete({ where: { id: "viewer" } }));
+  for (const [rejected, remaining] of [["older", "newer"], ["newer", null]] as const) {
+    const res = new Response("private", { status: 401 });
+    await assert.rejects(checkJellyfinUserResponse(res, "viewer", rejected), JellyfinAuthRequired);
+    assert.equal(res.bodyUsed, true);
+    assert.equal((await prisma.appUser.findUniqueOrThrow({ where: { id: "viewer" } })).jellyfinAccessToken, remaining);
+  }
+});
+
+test("video playback, permissions, HLS and progress detect a revoked Jellyfin session", async (t) => {
+  const id = "video-viewer";
+  const itemId = "a".repeat(32);
+  await prisma.appUser.create({ data: { id, username: id, passwordHash: "unused", jellyfinUserId: "jf-viewer" } });
+  t.after(() => prisma.appUser.delete({ where: { id } }));
+  let allowVisibility = false;
+  const requests = mockJellyfin(t, ({ url }) => {
+    if (allowVisibility && new URL(url).pathname.endsWith(`/Items/${itemId}`)) return Response.json({ MediaType: "Video" });
+    return new Response("private", { status: 401 });
+  });
+  for (const operation of [
+    () => getPlaybackPath(itemId, { appUserId: id }),
+    () => canUseVideoTransport(itemId, { appUserId: id }),
+    () => reportPlaybackEvent("progress", { itemId }, { appUserId: id }),
+    () => {
+      allowVisibility = true;
+      return jellyfinProxy(`videos/${itemId}/master.m3u8`, new URLSearchParams(), { appUserId: id });
+    },
+  ]) {
+    await prisma.appUser.update({ where: { id }, data: { jellyfinAccessToken: "video-session" } });
+    await assert.rejects(operation, JellyfinAuthRequired);
+    assert.equal((await prisma.appUser.findUniqueOrThrow({ where: { id } })).jellyfinAccessToken, null);
+    assert.equal(requests.at(-1)?.headers.get("authorization"), jellyfinUserHeaders("video-session", id).Authorization);
+  }
+});
+
+test("approved users provision on sign-in and an existing profile requires its own credentials to link", async (t) => {
+  let acceptMismatched = false;
+  const requests = mockJellyfin(t, ({ url, body }) => {
+    if (url.endsWith("/Users")) return Response.json([{ Id: "existing", Name: "present" }]);
+    if (url.endsWith("/Users/Me")) return Response.json({ Id: "existing", Name: "present" });
+    if (url.endsWith("/New")) return Response.json({ Id: "created", Name: "applicant" });
+    if (url.endsWith("/created")) return Response.json({ Policy: {} });
+    if (url.endsWith("/Policy")) return noContent();
+    if (body?.Username === "applicant") return Response.json({ User: { Id: "created", Name: "applicant" }, AccessToken: "applicant-session" });
+    if (acceptMismatched) return Response.json({ User: { Id: "existing", Name: "present" }, AccessToken: "present-session" });
+    return new Response(null, { status: 401 });
+  });
+  const pending = await createPendingUser({ username: "applicant", password: "app-password" });
+  const approved = await approveUser(pending.id, "media");
+  assert.equal(approved.jellyfinAuthStatus, "not_linked");
+  assert.equal(requests.length, 0);
+  await refreshUserJellyfinTokenOnLogin(await prisma.appUser.findUniqueOrThrow({ where: { id: pending.id } }), "app-password");
+  assert.equal((await prisma.appUser.findUniqueOrThrow({ where: { id: pending.id } })).jellyfinAccessToken, "applicant-session");
+  assert.match(requests.at(-1)?.headers.get("authorization") ?? "", new RegExp(`DeviceId="pultra-${pending.id}"`));
+
+  const existing = await createUser({ username: "present", password: "different", role: "admin" });
+  assert.equal(existing.jellyfinAuthStatus, "not_linked");
+  assert.equal((await updateUser(existing.id, { jellyfinUserId: "existing" })).jellyfinAuthStatus, "needs_auth");
+  await assert.rejects(updateUser(existing.id, { jellyfinPassword: "wrong" }), /не принял пароль/);
+  acceptMismatched = true;
+  assert.equal((await updateUser(existing.id, { jellyfinPassword: "real Jellyfin password" })).jellyfinAuthStatus, "token_ok");
+  await refreshUserJellyfinTokenOnLogin(await prisma.appUser.findUniqueOrThrow({ where: { id: existing.id } }), "different");
+  assert.equal(requests.at(-1)?.url, jellyfinRoot + "/Users/Me");
+  assert.equal((await updateUser(existing.id, { jellyfinUserId: null, password: "new password" })).jellyfinAuthStatus, "not_linked");
+  assert.ok(requests.every((request) => !request.url.endsWith("/Password")));
+});
+
+test("concurrent settings saves keep the two Jellyfin password operations in order", async (t) => {
+  await prisma.appUser.create({ data: {
+    id: "concurrent", username: "concurrent", passwordHash: "unused", jellyfinUserId: "jf-concurrent",
+  } });
+  t.after(() => prisma.appUser.delete({ where: { id: "concurrent" } }));
+  const requests = mockJellyfin(t, ({ url }) => {
+    if (url.endsWith("/Users")) return Response.json([{ Id: "jf-concurrent", Name: "concurrent" }]);
+    if (url.endsWith("/Password")) return noContent();
+    return Response.json({ User: { Id: "jf-concurrent", Name: "concurrent" }, AccessToken: "session" });
+  });
+  await Promise.all([
+    updateUser("concurrent", { password: "first password" }),
+    updateUser("concurrent", { password: "second password" }),
+  ]);
+  assert.deepEqual(requests.filter((request) => request.url.endsWith("/Password")).map((request) => request.body), [
+    { ResetPassword: true }, { CurrentPw: "", NewPw: "first password" },
+    { ResetPassword: true }, { CurrentPw: "", NewPw: "second password" },
+  ]);
+  assert.ok(await verifyUserCredentials("concurrent", "second password"));
+});

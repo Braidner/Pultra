@@ -1,6 +1,9 @@
 import { config } from "../config.js";
 import { prisma } from "../db/client.js";
-import { listJellyfinUsers, type JellyfinUserRef } from "./jellyfinUsers.js";
+import {
+  getJellyfinAuthStatus, jellyfinServiceHeaders as jfHeaders, listJellyfinUsers,
+  type JellyfinAuthStatus, type JellyfinUserRef,
+} from "./jellyfinUsers.js";
 import {
   buildDownloadQuotaSnapshot,
   type DownloadQuotaSnapshot,
@@ -54,6 +57,7 @@ export interface JellyfinUserActivity {
   displayName: string;
   role: string | null;
   linked: boolean;
+  jellyfinAuthStatus: JellyfinAuthStatus | null;
   active: boolean;
   online: boolean;
   lastSeenAt: string | null;
@@ -145,6 +149,7 @@ interface AppUserActivitySource extends DownloadQuotaSource {
   role: string;
   active: boolean;
   jellyfinUserId: string | null;
+  hasJellyfinToken?: boolean;
 }
 
 interface BuildActivityInput {
@@ -153,10 +158,6 @@ interface BuildActivityInput {
   sessions: JellyfinSessionDto[];
   historyByUserId: Record<string, JellyfinHistoryItemDto[]>;
   now?: Date;
-}
-
-function jfHeaders(): Record<string, string> {
-  return { "X-Emby-Token": config.media.jellyfin.apiKey! };
 }
 
 async function jfFetch(path: string): Promise<Response> {
@@ -287,6 +288,7 @@ export function buildJellyfinUserActivity(input: BuildActivityInput): JellyfinUs
     role: string | null;
     active: boolean;
     linked: boolean;
+    jellyfinAuthStatus: JellyfinAuthStatus | null;
     quota: DownloadQuotaSnapshot | null;
   }> = [
     ...input.appUsers.map((user) => {
@@ -302,6 +304,7 @@ export function buildJellyfinUserActivity(input: BuildActivityInput): JellyfinUs
         role: user.role,
         active: user.active,
         linked: Boolean(jellyfinUser),
+        jellyfinAuthStatus: getJellyfinAuthStatus(user.jellyfinUserId, Boolean(user.hasJellyfinToken)),
         quota: buildDownloadQuotaSnapshot(user, now),
       };
     }),
@@ -316,6 +319,7 @@ export function buildJellyfinUserActivity(input: BuildActivityInput): JellyfinUs
         role: null,
         active: true,
         linked: false,
+        jellyfinAuthStatus: null,
         quota: null,
       })),
   ];
@@ -418,6 +422,7 @@ export async function getJellyfinUserActivity(): Promise<JellyfinUserActivityDat
         role: true,
         active: true,
         jellyfinUserId: true,
+        jellyfinAccessToken: true,
         downloadLimitTotal: true,
         downloadLimitDaily: true,
         downloadLimitWeekly: true,
@@ -439,7 +444,9 @@ export async function getJellyfinUserActivity(): Promise<JellyfinUserActivityDat
   );
 
   return buildJellyfinUserActivity({
-    appUsers,
+    appUsers: appUsers.map(({ jellyfinAccessToken, ...user }) => ({
+      ...user, hasJellyfinToken: Boolean(jellyfinAccessToken),
+    })),
     jellyfinUsers,
     sessions,
     historyByUserId: Object.fromEntries(historyEntries),
