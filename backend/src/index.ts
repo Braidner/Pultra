@@ -17,9 +17,9 @@ import { startMusicDownloadMonitor } from "./integrations/musicReleases.js";
 import { startPosterCacheCleanup } from "./integrations/posterCache.js";
 
 const app = express();
-app.use(cors());
 // Native Jellyfin clients send their own credentials and request bodies.
 app.use("/jf", jellyfinGatewayRouter);
+app.use(cors());
 // Authenticate before parsing a potentially large playlist import.
 app.use("/api/music/taste", jwtAuth, musicTasteRouter);
 app.use(express.json());

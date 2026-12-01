@@ -6,7 +6,7 @@
 
 import { config } from "../config.js";
 import { prisma } from "../db/client.js";
-import { checkJellyfinUserResponse, jellyfinServiceHeaders as jfHeaders, jellyfinUserHeaders } from "./jellyfinUsers.js";
+import { checkJellyfinUserResponse, JellyfinAuthRequired, jellyfinServiceHeaders as jfHeaders, jellyfinUserHeaders } from "./jellyfinUsers.js";
 import { tmdbDetails, tmdbFindByTvdb, tmdbSeason, tmdbTvSeasons, tmdbTvToTvdb } from "./tmdb.js";
 import { request } from "undici";
 
@@ -59,9 +59,9 @@ export interface JellyfinPlaybackContext {
 }
 
 function playbackHeaders(user: JellyfinPlaybackContext | null, ctx: MediaUserContext) {
-  return user?.accessToken && ctx.appUserId
-    ? jellyfinUserHeaders(user.accessToken, ctx.appUserId)
-    : jfHeaders();
+  if (user?.accessToken && ctx.appUserId) return jellyfinUserHeaders(user.accessToken, ctx.appUserId);
+  if (ctx.appUserId === "app-token" || (!ctx.appUserId && ctx.allowFallback)) return jfHeaders();
+  throw new JellyfinAuthRequired();
 }
 
 async function checkPlaybackResponse(res: Response, user: JellyfinPlaybackContext | null, ctx: MediaUserContext) {
@@ -839,7 +839,7 @@ async function jellyfinPlaybackContext(ctx: MediaUserContext = {}): Promise<Jell
   const appUserId = ctx.appUserId;
   if (appUserId && appUserId !== "app-token") {
     const user = await prisma.appUser.findUnique({
-      where: { id: appUserId },
+      where: { id: appUserId, active: true, approvalStatus: "approved" },
       select: { jellyfinUserId: true, jellyfinAccessToken: true },
     }).catch(() => null);
     return user?.jellyfinUserId
@@ -1054,13 +1054,16 @@ export function videoProxyItem(path: string): string | null {
 
 export async function canUseVideoTransport(itemId: string, ctx: MediaUserContext): Promise<boolean> {
   if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(itemId)) return false;
-  const key = JSON.stringify([ctx.appUserId, itemId]);
-  if ((videoAccess.get(key) ?? 0) > Date.now()) return true;
   const user = await jellyfinPlaybackContext(ctx);
+  return checkVideoTransport(itemId, ctx, user, playbackHeaders(user, ctx));
+}
+
+async function checkVideoTransport(itemId: string, ctx: MediaUserContext, user: JellyfinPlaybackContext | null, headers: Record<string, string>) {
+  const key = JSON.stringify([ctx.appUserId, itemId, user?.userId, user?.accessToken]);
+  if ((videoAccess.get(key) ?? 0) > Date.now()) return true;
   const url = new URL(config.media.jellyfin.url + "/Items/" + itemId);
   if (user?.userId) url.searchParams.set("UserId", user.userId);
-  const res = await fetch(url, { headers: playbackHeaders(user, ctx),
-    signal: AbortSignal.timeout(8000), redirect: "error"});
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000), redirect: "error" });
   await checkPlaybackResponse(res, user, ctx);
   if (!res.ok) { await res.body?.cancel(); return false; }
   const item = await res.json() as { MediaType?: string; Type?: string; PlayAccess?: string };
@@ -1073,14 +1076,15 @@ export async function canUseVideoTransport(itemId: string, ctx: MediaUserContext
 export async function jellyfinProxy(subpath: string, query: URLSearchParams, ctx: MediaUserContext): Promise<Response> {
   if (!config.media.jellyfin.configured) throw new Error("Jellyfin не настроен");
   const id = videoProxyItem(subpath);
-  if (!id || !await canUseVideoTransport(id, ctx)) return new Response(null, { status: 404 });
+  if (!id) return new Response(null, { status: 404 });
+  const user = await jellyfinPlaybackContext(ctx);
+  const headers = playbackHeaders(user, ctx);
+  if (!await checkVideoTransport(id, ctx, user, headers)) return new Response(null, { status: 404 });
   const url = new URL(`${config.media.jellyfin.url}/${subpath}`);
   for (const [k, v] of query.entries()) {
     if (!/^(api_key|apikey|x-emby-token|access_token|userid)$/i.test(k)) url.searchParams.append(k, v);
   }
-  const user = await jellyfinPlaybackContext(ctx);
-  const upstream = await fetch(url, { headers: playbackHeaders(user, ctx),
-    signal: AbortSignal.timeout(30_000), redirect: "error" });
+  const upstream = await fetch(url, { headers, signal: AbortSignal.timeout(30_000), redirect: "error" });
   await checkPlaybackResponse(upstream, user, ctx);
   return upstream;
 }
@@ -1088,15 +1092,19 @@ export async function jellyfinProxy(subpath: string, query: URLSearchParams, ctx
 // Оригинальный файл из Jellyfin для браузерного download endpoint. Здесь намеренно
 // нет короткого timeout: после получения заголовков соединение может часами передавать
 // большой фильм. Range пробрасывается для докачки и повторных запросов браузера.
-export async function jellyfinDownload(itemId: string, range?: string): Promise<Response> {
+export async function jellyfinDownload(itemId: string, range: string | undefined, ctx: MediaUserContext): Promise<Response> {
   if (!config.media.jellyfin.configured) throw new Error("Jellyfin не настроен");
   if (!/^[a-f0-9-]{16,64}$/i.test(itemId)) throw new Error("invalid Jellyfin item id");
-  return fetch(`${config.media.jellyfin.url}/Items/${encodeURIComponent(itemId)}/Download`, {
+  const user = await jellyfinPlaybackContext(ctx);
+  const upstream = await fetch(`${config.media.jellyfin.url}/Items/${encodeURIComponent(itemId)}/Download`, {
     headers: {
-      ...jfHeaders(),
+      ...playbackHeaders(user, ctx),
       ...(range ? { Range: range } : {}),
     },
+    redirect: "error",
   });
+  await checkPlaybackResponse(upstream, user, ctx);
+  return upstream;
 }
 
 // ── qBittorrent ─────────────────────────────────────────────────────────

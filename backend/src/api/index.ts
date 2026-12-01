@@ -652,8 +652,9 @@ apiRouter.get("/media/play/:id", async (req, res) => {
 apiRouter.post("/media/download/:id/ticket", async (req, res) => {
   if (!config.media.jellyfin.configured) return res.status(503).json({ configured: false });
   try {
-    if (!await canUseVideoTransport(req.params.id, mediaUserContext(res))) return res.status(404).end();
-    const ticket = createJellyfinDownloadTicket(req.params.id);
+    const user = mediaUserContext(res);
+    if (!await canUseVideoTransport(req.params.id, user)) return res.status(404).end();
+    const ticket = createJellyfinDownloadTicket(req.params.id, user);
     res.json({ url: `/api/media/file/${ticket}` });
   } catch (e) {
     if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);

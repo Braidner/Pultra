@@ -6,6 +6,7 @@ import { type AddressInfo } from "node:net";
 import { type Duplex } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { after, before, test } from "node:test";
+import cors from "cors";
 import express from "express";
 import { request as undiciRequest } from "undici";
 
@@ -26,6 +27,11 @@ async function listen(server: Server) {
 before(async () => {
   target = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://jellyfin.test");
+    if (url.pathname.endsWith("/cors")) {
+      res.setHeader("Access-Control-Allow-Origin", "https://client.test");
+      res.setHeader("Access-Control-Allow-Methods", "GET");
+      return res.writeHead(req.method === "OPTIONS" ? 204 : 200).end();
+    }
     if (url.pathname.endsWith("/redirect")) {
       const locations = {
         absolute: `${upstream}/jellyfin/web/index.html?from=%2f#home`,
@@ -99,6 +105,7 @@ before(async () => {
   const { attachJellyfinGatewayUpgrade, createJellyfinGatewayRouter } = await import("../src/api/jellyfinGateway.js");
   const app = express();
   app.use("/jf", createJellyfinGatewayRouter(1_000));
+  app.use(cors());
   app.use(express.json());
   proxy = createServer(app);
   attachJellyfinGatewayUpgrade(proxy);
@@ -111,6 +118,18 @@ after(async () => {
     if (!server) continue;
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("Jellyfin supplies CORS headers for preflights and cross-origin requests", async () => {
+  for (const method of ["OPTIONS", "GET"]) {
+    const res = await fetch(origin + "/jf/cors", {
+      method,
+      headers: { Origin: "https://client.test", "Access-Control-Request-Method": "GET" },
+    });
+    assert.equal(res.status, method === "OPTIONS" ? 204 : 200);
+    assert.equal(res.headers.get("access-control-allow-origin"), "https://client.test");
+    assert.equal(res.headers.get("access-control-allow-methods"), "GET");
   }
 });
 

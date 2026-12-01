@@ -171,54 +171,41 @@ export async function setDefaultJellyfinPolicy(jellyfinUserId: string): Promise<
 
 export async function setJellyfinPassword(jellyfinUserId: string, password: string): Promise<void> {
   assertConfigured();
-  const adminHeaders = await jellyfinAdminHeaders(jellyfinUserId);
+  const admin = await jellyfinAdminSession(jellyfinUserId);
   const path = `/Users/${encodeURIComponent(jellyfinUserId)}/Password`;
-
-  const postPassword = (headers: Record<string, string>, body: object) => jfFetch(path, {
+  const postPassword = (url: string, headers: Record<string, string>) => jfFetch(url, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ NewPw: password }),
   });
 
-  let headers = adminHeaders ?? jellyfinServiceHeaders();
-  let reset = await postPassword(headers, { ResetPassword: true });
-  if (adminHeaders && (reset.status === 401 || reset.status === 403)) {
-    await reset.body?.cancel();
-    headers = jellyfinServiceHeaders();
-    reset = await postPassword(headers, { ResetPassword: true });
-  }
-  if (!reset.ok) {
-    await reset.body?.cancel();
-    throw new Error(`Jellyfin отклонил сброс пароля (HTTP ${reset.status}). Войдите под администратором Jellyfin в Pultra или смените пароль в интерфейсе Jellyfin.`);
-  }
-  await reset.body?.cancel();
-
-  // Keep the same credential for both steps. A retry starts over with a reset.
-  let updated: Response;
-  try {
-    updated = await postPassword(headers, { CurrentPw: "", NewPw: password });
-  } catch {
-    throw new Error("Jellyfin сбросил пароль, но не подтвердил установку нового. Повторите синхронизацию или установите пароль через Jellyfin.");
+  // Jellyfin resolves the administrator's own ID from the session at /Users/Password.
+  let updated = admin
+    ? await postPassword(admin.userId === jellyfinUserId ? "/Users/Password" : path, admin.headers)
+    : await postPassword(path, jellyfinServiceHeaders());
+  if (admin && (updated.status === 401 || updated.status === 403)) {
+    await updated.body?.cancel();
+    updated = await postPassword(path, jellyfinServiceHeaders());
   }
   await updated.body?.cancel();
   if (!updated.ok) {
-    throw new Error(`Jellyfin сбросил пароль, но отклонил установку нового (HTTP ${updated.status}). Повторите синхронизацию или установите пароль через Jellyfin.`);
+    throw new Error(`Jellyfin отклонил смену пароля (HTTP ${updated.status}). Войдите под администратором Jellyfin в Pultra или смените пароль в интерфейсе Jellyfin.`);
   }
 }
 
-async function jellyfinAdminHeaders(targetUserId: string): Promise<Record<string, string> | null> {
+async function jellyfinAdminSession(targetUserId: string) {
   const candidates = await prisma.appUser.findMany({
     where: { role: "admin", approvalStatus: "approved", active: true, jellyfinAccessToken: { not: null } },
     select: { id: true, jellyfinUserId: true, jellyfinAccessToken: true },
   });
-  // Prefer a separate administrator. Jellyfin may check CurrentPw for self-service.
+  // A separate administrator lets Jellyfin revoke every existing session for the target.
   candidates.sort((a, b) => Number(a.jellyfinUserId === targetUserId) - Number(b.jellyfinUserId === targetUserId));
   for (const candidate of candidates) {
     if (!candidate.jellyfinAccessToken || !candidate.jellyfinUserId) continue;
     try {
       const user = await jellyfinSessionUser(candidate.id, candidate.jellyfinAccessToken);
       if (user?.Id === candidate.jellyfinUserId && user.Policy?.IsAdministrator === true) {
-        return jellyfinUserHeaders(candidate.jellyfinAccessToken, candidate.id);
+        return { userId: user.Id, headers: jellyfinUserHeaders(candidate.jellyfinAccessToken, candidate.id) };
       }
     } catch {
       log.warn("jellyfin-auth", `Could not verify the Jellyfin admin session for Pultra user ${candidate.id}`);

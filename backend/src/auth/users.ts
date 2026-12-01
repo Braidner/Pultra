@@ -184,7 +184,7 @@ export async function approveUser(id: string, role: UserRole): Promise<PublicUse
 }
 
 export async function updateUser(id: string, input: UserUpdateInput): Promise<PublicUser> {
-  // Keep both Jellyfin password requests and the local commit together when admins save concurrently.
+  // Keep the Jellyfin password change and the local commit together when admins save concurrently.
   const previous = pendingUserUpdates.get(id) ?? Promise.resolve();
   const apply = () => applyUserUpdate(id, input);
   const update = previous.then(apply, apply);
