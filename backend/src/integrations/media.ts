@@ -75,7 +75,19 @@ export interface PlaybackPathInfo {
   playSessionId: string | null;
   mediaSourceId: string | null;
   linked: boolean;
+  tracks?: PlaybackTrack[];
   reason?: "jellyfin_user_required" | "jellyfin_auth_required";
+}
+
+export interface PlaybackTrack {
+  index: number;
+  type: "Audio" | "Subtitle";
+  label: string;
+}
+
+export interface TvPlaybackOptions {
+  audioIndex?: number;
+  subtitleIndex?: number;
 }
 
 export interface PlaybackReportResult {
@@ -94,6 +106,7 @@ export interface LibraryItem {
   childCount: number | null; // series only — число сезонов
   played: boolean; // фильм просмотрен / сериал досмотрен полностью
   unplayed: number; // series only — число непросмотренных эпизодов (0 для фильмов)
+  addedAt?: string | null;
 }
 
 export interface SeriesEpisode {
@@ -295,6 +308,7 @@ interface JfItem {
   CommunityRating?: number;
   ProviderIds?: Record<string, string>;
   ChildCount?: number;
+  DateCreated?: string;
   UserData?: { Played?: boolean; UnplayedItemCount?: number };
 }
 
@@ -340,7 +354,7 @@ export async function getLibrary(ctx: MediaUserContext = {}): Promise<LibraryIte
     url.searchParams.set("IncludeItemTypes", type);
     url.searchParams.set("SortBy", "SortName");
     url.searchParams.set("SortOrder", "Ascending");
-    url.searchParams.set("Fields", "ProductionYear,ProviderIds,ChildCount,CommunityRating");
+    url.searchParams.set("Fields", "ProductionYear,ProviderIds,ChildCount,CommunityRating,DateCreated");
     if (userId) url.searchParams.set("userId", userId);
     const res = await fetch(url, { headers: jfHeaders(), signal: AbortSignal.timeout(8_000) });
     if (!res.ok) throw new Error(`Jellyfin /Items(${type}) responded ${res.status}`);
@@ -363,6 +377,7 @@ export async function getLibrary(ctx: MediaUserContext = {}): Promise<LibraryIte
         childCount: type === "Series" ? it.ChildCount ?? null : null,
         played: Boolean(it.UserData?.Played),
         unplayed: type === "Series" ? Number(it.UserData?.UnplayedItemCount ?? 0) : 0,
+        addedAt: it.DateCreated ?? null,
       };
     }));
   };
@@ -853,7 +868,11 @@ async function jellyfinPlaybackContext(ctx: MediaUserContext = {}): Promise<Jell
 // DeviceProfile с пустыми DirectPlayProfiles заставляет Jellyfin отдать HLS-транскод,
 // который играется в любом браузере. Возвращаем путь под наш прокси (api_key вырезан —
 // его подставит прокси заголовком).
-export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}): Promise<PlaybackPathInfo> {
+export async function getPlaybackPath(
+  itemId: string,
+  ctx: MediaUserContext = {},
+  tv?: TvPlaybackOptions,
+): Promise<PlaybackPathInfo> {
   if (!config.media.jellyfin.configured) throw new Error("Jellyfin не настроен");
   const playbackContext = await jellyfinPlaybackContext(ctx);
   const userId = playbackContext?.userId ?? null;
@@ -872,11 +891,14 @@ export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}
           VideoCodec: "h264",
           AudioCodec: "aac,mp3",
           Context: "Streaming",
+          ...(tv ? { EnableSubtitlesInManifest: true } : {}),
         },
       ],
       ContainerProfiles: [],
       CodecProfiles: [],
-      SubtitleProfiles: [{ Format: "vtt", Method: "Hls" }],
+      SubtitleProfiles: tv
+        ? [{ Format: "vtt", Method: "Hls" }, ...["srt", "ass", "ssa", "pgssub", "dvdsub"].map(Format => ({ Format, Method: "Encode" }))]
+        : [{ Format: "vtt", Method: "Hls" }],
     },
   };
 
@@ -889,6 +911,9 @@ export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}
     body: JSON.stringify({
       ...deviceProfile,
       ...(userId ? { UserId: userId } : {}),
+      ...(tv ? { EnableDirectPlay: false, EnableDirectStream: false, AllowVideoStreamCopy: false, AllowAudioStreamCopy: false } : {}),
+      ...(tv?.audioIndex != null ? { AudioStreamIndex: tv.audioIndex } : {}),
+      ...(tv?.subtitleIndex != null ? { SubtitleStreamIndex: tv.subtitleIndex } : {}),
     }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -896,11 +921,16 @@ export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}
   if (!res.ok) throw new Error(`Jellyfin PlaybackInfo responded ${res.status}`);
   const info = (await res.json()) as {
     PlaySessionId?: string;
-    MediaSources?: { TranscodingUrl?: string; Id?: string }[];
+    MediaSources?: {
+      TranscodingUrl?: string;
+      Id?: string;
+      MediaStreams?: { Index: number; Type: string; DisplayTitle?: string; Language?: string }[];
+    }[];
   };
   const src = info.MediaSources?.[0];
   let transcodingUrl = src?.TranscodingUrl;
   if (!transcodingUrl) {
+    if (tv) throw new Error("Jellyfin не предложил совместимый HLS-поток");
     // Прямой HLS как запасной путь.
     transcodingUrl = `/videos/${itemId}/master.m3u8?MediaSourceId=${src?.Id ?? itemId}&VideoCodec=h264&AudioCodec=aac&SegmentContainer=ts`;
   }
@@ -911,6 +941,13 @@ export async function getPlaybackPath(itemId: string, ctx: MediaUserContext = {}
     playSessionId: info.PlaySessionId ?? null,
     mediaSourceId: src?.Id ?? itemId,
     linked: Boolean(playbackContext?.accessToken),
+    ...(tv ? {
+      tracks: (src?.MediaStreams ?? []).flatMap((stream): PlaybackTrack[] => (
+        stream.Type === "Audio" || stream.Type === "Subtitle"
+          ? [{ index: stream.Index, type: stream.Type, label: stream.DisplayTitle || stream.Language || String(stream.Index) }]
+          : []
+      )),
+    } : {}),
     reason: !playbackContext?.userId
       ? "jellyfin_user_required"
       : !playbackContext.accessToken
@@ -930,6 +967,7 @@ export async function reportPlaybackEvent(
     positionSeconds?: number | null;
     durationSeconds?: number | null;
     isPaused?: boolean;
+    playMethod?: "DirectPlay" | "Transcode";
   },
   ctx: MediaUserContext = {},
 ): Promise<PlaybackReportResult> {
@@ -945,7 +983,7 @@ export async function reportPlaybackEvent(
     ItemId: input.itemId,
     MediaSourceId: input.mediaSourceId ?? input.itemId,
     PlaySessionId: input.playSessionId ?? undefined,
-    PlayMethod: "Transcode",
+    PlayMethod: input.playMethod ?? "Transcode",
     CanSeek: true,
     IsPaused: Boolean(input.isPaused),
     PositionTicks: ticksFromSeconds(input.positionSeconds),
@@ -1102,6 +1140,20 @@ export async function jellyfinDownload(itemId: string, range: string | undefined
       ...(range ? { Range: range } : {}),
     },
     redirect: "error",
+  });
+  await checkPlaybackResponse(upstream, user, ctx);
+  return upstream;
+}
+
+export async function jellyfinDirectPlay(itemId: string, range: string | undefined, ctx: MediaUserContext, signal: AbortSignal): Promise<Response> {
+  if (!videoProxyItem(`Videos/${itemId}/stream`)) return new Response(null, { status: 404 });
+  const user = await jellyfinPlaybackContext(ctx);
+  const headers = playbackHeaders(user, ctx);
+  if (!await checkVideoTransport(itemId, ctx, user, headers)) return new Response(null, { status: 404 });
+  const upstream = await fetch(`${config.media.jellyfin.url}/Videos/${itemId}/stream?Static=true`, {
+    headers: { ...headers, ...(range ? { Range: range } : {}), "Accept-Encoding": "identity" },
+    redirect: "error",
+    signal,
   });
   await checkPlaybackResponse(upstream, user, ctx);
   return upstream;
@@ -1501,6 +1553,7 @@ export interface ResumeItem {
   title: string;
   kind: "movie" | "episode";
   positionPct: number;
+  positionSeconds?: number;
   year: number | null;
   seriesId: string | null;
 }
@@ -1561,6 +1614,7 @@ export async function getContinueWatching(ctx: MediaUserContext = {}): Promise<R
       title: it.SeriesName ? `${it.SeriesName} — ${it.Name ?? ""}` : it.Name ?? "—",
       kind,
       positionPct: runtime > 0 ? Math.round((pos / runtime) * 100) : 0,
+      positionSeconds: Math.max(0, pos / 10_000_000),
       year: it.ProductionYear ?? null,
       seriesId: kind === "movie" ? null : await resolveResumeSeriesId(it, ctx),
     };
