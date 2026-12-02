@@ -1,0 +1,37 @@
+name: Android TV
+
+on:
+  pull_request:
+    paths: ["tv/**", ".github/workflows/tv-android.yml", "backend/src/api/index.ts", "backend/src/integrations/media.ts"]
+  push:
+    paths: ["tv/**", ".github/workflows/tv-android.yml", "backend/src/api/index.ts", "backend/src/integrations/media.ts"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - name: Test and assemble debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Name APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/pultra-tv-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pultra-tv-debug
+          path: tv/app/build/outputs/apk/debug/pultra-tv-debug.apk
+          if-no-files-found: error

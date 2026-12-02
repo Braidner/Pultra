@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { prisma } from "../db/client.js";
 import { config } from "../config.js";
 import { JellyfinAuthRequired } from "../integrations/jellyfinUsers.js";
@@ -24,6 +25,7 @@ import {
   getPlaybackPath,
   jellyfinRefresh,
   jellyfinProxy,
+  jellyfinDirectPlay,
   canUseVideoTransport,
   jellyfinSessions,
   jellyfinPlayTo,
@@ -639,11 +641,49 @@ function sendJellyfinAuthRequired(res: Response, error: JellyfinAuthRequired) {
 apiRouter.get("/media/play/:id", async (req, res) => {
   if (!config.media.jellyfin.configured) return res.status(503).json({ configured: false });
   try {
-    res.json(await getPlaybackPath(req.params.id, mediaUserContext(res)));
+    const trackIndex = (value: unknown) =>
+      typeof value === "string" && /^-?\d{1,5}$/.test(value) && Number(value) >= -1 ? Number(value) : undefined;
+    const tv = req.query.client === "tv"
+      ? { audioIndex: trackIndex(req.query.audioIndex), subtitleIndex: trackIndex(req.query.subtitleIndex) }
+      : undefined;
+    res.json(await getPlaybackPath(req.params.id, mediaUserContext(res), tv));
   } catch (e) {
     if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
     logRouteError("jellyfin", req, e);
     res.status(502).json({ error: String(e) });
+  }
+});
+
+apiRouter.get("/media/direct/:id", async (req, res) => {
+  if (!config.media.jellyfin.configured) return res.status(503).json({ configured: false });
+  const abort = new AbortController();
+  const cancel = () => { if (!res.writableFinished) abort.abort(); };
+  res.once("close", cancel);
+  const timer = setTimeout(() => abort.abort(), 20_000);
+  try {
+    const upstream = await jellyfinDirectPlay(req.params.id, req.get("range"), mediaUserContext(res), abort.signal);
+    clearTimeout(timer);
+    res.status(upstream.status);
+    res.setHeader("cache-control", "private, no-store");
+    for (const header of ["content-type", "content-length", "content-range", "accept-ranges"]) {
+      const value = upstream.headers.get(header);
+      if (value) res.setHeader(header, value);
+    }
+    if (req.method === "HEAD" || !upstream.body) {
+      await upstream.body?.cancel();
+      res.end();
+    } else {
+      await pipeline(Readable.fromWeb(upstream.body), res);
+    }
+  } catch (e) {
+    if (res.destroyed) return;
+    if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
+    logRouteError("jellyfin-direct", req, e);
+    if (!res.headersSent) res.status(502).json({ error: "Не удалось открыть исходный файл Jellyfin" });
+    else res.destroy();
+  } finally {
+    clearTimeout(timer);
+    res.off("close", cancel);
   }
 });
 
@@ -668,7 +708,7 @@ async function handlePlaybackEvent(
   res: Response,
 ) {
   if (!config.media.jellyfin.configured) return res.status(503).json({ configured: false });
-  const { itemId, playSessionId, mediaSourceId, positionSeconds, durationSeconds, isPaused } = req.body ?? {};
+  const { itemId, playSessionId, mediaSourceId, positionSeconds, durationSeconds, isPaused, playMethod } = req.body ?? {};
   if (typeof itemId !== "string" || !itemId) {
     return res.status(400).json({ error: "itemId required" });
   }
@@ -682,6 +722,7 @@ async function handlePlaybackEvent(
         positionSeconds: Number.isFinite(Number(positionSeconds)) ? Number(positionSeconds) : 0,
         durationSeconds: Number.isFinite(Number(durationSeconds)) ? Number(durationSeconds) : 0,
         isPaused: Boolean(isPaused),
+        playMethod: playMethod === "DirectPlay" ? "DirectPlay" : undefined,
       },
       mediaUserContext(res),
     );

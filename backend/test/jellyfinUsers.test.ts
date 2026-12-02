@@ -4,6 +4,10 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test, type TestContext } from "node:test";
+import { once } from "node:events";
+import express from "express";
+import jwt from "jsonwebtoken";
+import { fetch as httpFetch } from "undici";
 
 const temp = mkdtempSync(join(tmpdir(), "pultra-jellyfin-auth-"));
 const database = join(temp, "test.db");
@@ -188,6 +192,93 @@ test("video playback, permissions, HLS and progress detect a revoked Jellyfin se
   await assert.rejects(jellyfinProxy(`videos/${itemId}/master.m3u8`, new URLSearchParams(), ctx), JellyfinAuthRequired);
   await assert.rejects(jellyfinDownload(itemId, undefined, ctx), JellyfinAuthRequired);
   assert.equal(requests.length, requestCount);
+});
+
+test("TV direct playback requires a Pultra JWT and proxies Jellyfin ranges for the linked user", async (t) => {
+  const id = "tv-viewer";
+  const itemId = "b".repeat(32);
+  const inaccessibleId = "c".repeat(32);
+  await prisma.appUser.create({ data: {
+    id, username: id, passwordHash: "unused", jellyfinUserId: "jf-tv", jellyfinAccessToken: "tv-session",
+  } });
+  t.after(() => prisma.appUser.delete({ where: { id } }));
+  const requests = mockJellyfin(t, ({ url }) => {
+    if (url.includes(inaccessibleId)) return Response.json({ MediaType: "Video", PlayAccess: "None" });
+    if (url.includes(`/Items/${itemId}`)) return Response.json({ MediaType: "Video" });
+    if (url.endsWith(`/Videos/${itemId}/stream?Static=true`)) return new Response("0123", {
+      status: 206,
+      headers: { "Content-Range": "bytes 20-23/24", "Accept-Ranges": "bytes", "Content-Type": "video/x-matroska" },
+    });
+    return new Response(null, { status: 404 });
+  });
+  const { apiRouter } = await import("../src/api/index.js");
+  const { jwtAuth } = await import("../src/middleware/jwtAuth.js");
+  const app = express();
+  app.use("/api", jwtAuth, apiRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}/api/media/direct/`;
+  const token = jwt.sign({ uid: id, sub: id }, config.auth.jwtSecret);
+  const headers = { Authorization: `Bearer ${token}`, Range: "bytes=20-23" };
+
+  assert.equal((await httpFetch(base + itemId)).status, 401);
+  assert.equal(requests.length, 0);
+  assert.equal((await httpFetch(base + inaccessibleId, { headers })).status, 404);
+  assert.equal(requests.length, 1);
+  const playable = await httpFetch(base + itemId, { headers });
+  assert.equal(playable.status, 206);
+  assert.equal(playable.headers.get("content-range"), "bytes 20-23/24");
+  assert.equal(playable.headers.get("cache-control"), "private, no-store");
+  assert.equal(await playable.text(), "0123");
+  assert.equal(requests.at(-1)?.headers.get("range"), "bytes=20-23");
+  assert.equal(requests.at(-1)?.headers.get("authorization"), jellyfinUserHeaders("tv-session", id).Authorization);
+});
+
+test("TV HLS negotiates tracks while preserving the web profile and reports Direct Play with exact resume", async (t) => {
+  const id = "tv-progress";
+  const itemId = "d".repeat(32);
+  await prisma.appUser.create({ data: {
+    id, username: id, passwordHash: "unused", jellyfinUserId: "jf-tv", jellyfinAccessToken: "tv-session",
+  } });
+  t.after(() => prisma.appUser.delete({ where: { id } }));
+  const requests = mockJellyfin(t, ({ url }) => {
+    if (new URL(url).pathname.endsWith("/PlaybackInfo")) return Response.json({
+      PlaySessionId: "playback-session",
+      MediaSources: [{
+        Id: "source",
+        TranscodingUrl: `/Videos/${itemId}/master.m3u8?tokenless=1&api_key=secret`,
+        MediaStreams: [{ Index: 0, Type: "Video" }, { Index: 2, Type: "Audio", DisplayTitle: "Русский" },
+          { Index: 3, Type: "Subtitle", Language: "eng" }],
+      }],
+    });
+    if (url.includes("/Items/Resume?")) return Response.json({ Items: [{
+      Id: itemId, Type: "Movie", Name: "Test", RunTimeTicks: 1_000_000_000,
+      UserData: { PlaybackPositionTicks: 287_500_000 },
+    }] });
+    return noContent();
+  });
+  const ctx = { appUserId: id };
+  const web = await getPlaybackPath(itemId, ctx);
+  assert.equal(web.tracks, undefined);
+  assert.equal(requests.at(-1)?.body?.EnableDirectPlay, undefined);
+  const tv = await getPlaybackPath(itemId, ctx, { audioIndex: 2, subtitleIndex: -1 });
+  assert.equal(tv.url, `/api/media/jellyfin/Videos/${itemId}/master.m3u8?tokenless=1`);
+  assert.deepEqual(tv.tracks, [{ index: 2, type: "Audio", label: "Русский" }, { index: 3, type: "Subtitle", label: "eng" }]);
+  assert.equal(requests.at(-1)?.body?.EnableDirectPlay, false);
+  assert.equal(requests.at(-1)?.body?.AllowVideoStreamCopy, false);
+  assert.equal(requests.at(-1)?.body?.AudioStreamIndex, 2);
+  assert.equal(requests.at(-1)?.body?.SubtitleStreamIndex, -1);
+
+  await reportPlaybackEvent("stop", { itemId, positionSeconds: 28.75, durationSeconds: 100, playMethod: "DirectPlay" }, ctx);
+  assert.equal(requests.at(-2)?.body?.PlayMethod, "DirectPlay");
+  assert.equal(requests.at(-1)?.body?.PlaybackPositionTicks, 287_500_000);
+  const { getContinueWatching } = await import("../src/integrations/media.js");
+  const [resume] = await getContinueWatching(ctx);
+  assert.equal(resume.positionSeconds, 28.75);
+  assert.equal(resume.positionPct, 29);
 });
 
 test("approved users provision on sign-in and an existing profile requires its own credentials to link", async (t) => {
