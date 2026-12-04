@@ -15,6 +15,7 @@ export default defineConfig({
     : [["list"]],
   use: {
     baseURL,
+    serviceWorkers: "block",
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
     video: "retain-on-failure",
@@ -22,7 +23,7 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_SKIP_WEBSERVER
     ? undefined
     : {
-        command: `npm run dev -- --host ${host} --port ${port}`,
+        command: `npm run ${process.env.PLAYWRIGHT_PREVIEW ? "preview" : "dev"} -- --host ${host} --port ${port}`,
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
@@ -32,5 +33,10 @@ export default defineConfig({
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
     },
+    ...(process.env.PLAYWRIGHT_WEBKIT ? [{
+      name: "webkit",
+      testMatch: ["**/auth-shell.spec.ts", "**/media-player.spec.ts"],
+      use: { ...devices["iPad (gen 7) landscape"] },
+    }] : []),
   ],
 });

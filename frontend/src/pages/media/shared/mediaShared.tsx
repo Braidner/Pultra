@@ -292,13 +292,14 @@ function DownloadProgressButton({
   );
 }
 
-async function playVideo(video: HTMLVideoElement) {
+async function playVideo(video: HTMLVideoElement, signal?: AbortSignal) {
   try {
-    video.muted = false;
     await video.play();
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+    if (!(error instanceof DOMException) || error.name !== "NotAllowedError" || video.muted) throw error;
     video.muted = true;
-    await video.play().catch(() => {});
+    await video.play();
   }
 }
 
@@ -328,7 +329,7 @@ export function Player({
     if (direct) {
       // TorrServer отдаёт файл напрямую (Range/seek) — токен не нужен (роут вне jwtAuth).
       video.src = url;
-      void playVideo(video);
+      void playVideo(video).catch(() => {});
     } else if (Hls.isSupported()) {
       hls = new Hls({
         // Прикрепляем JWT к каждому сегментному запросу — роут под jwtAuth.
@@ -341,12 +342,11 @@ export function Player({
       hls.attachMedia(video);
       hls.on(
         Hls.Events.MANIFEST_PARSED,
-        () => void playVideo(video),
+        () => void playVideo(video).catch(() => {}),
       );
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      // Safari: нативный HLS (кука/токен через тот же origin).
       video.src = url;
-      void playVideo(video);
+      void playVideo(video).catch(() => {});
     }
 
     return () => {
@@ -419,14 +419,19 @@ export function Player({
 }
 
 // ── Hook: manages HLS/direct video in a <video> ref ─────────────────────
-export function useVideoPlayer(url: string | null, direct = false) {
+export function useVideoPlayer(
+  url: string | null,
+  nativeUrl?: string,
+  resumePosition = 0,
+) {
   const videoRef = useRef<WebKitVideoElement>(null);
   const [vidPlaying, setVidPlaying] = useState(false);
   const [vidMuted, setVidMuted] = useState(false);
   const [vidDuration, setVidDuration] = useState(0);
   const [vidTime, setVidTime] = useState(0);
   const [vidBufferedPct, setVidBufferedPct] = useState(0);
-  const [vidLoading, setVidLoading] = useState(false);
+  const [playbackStatus, setPlaybackStatus] = useState<"ready" | "loading" | "error">("ready");
+  const [retry, setRetry] = useState(0);
   const [pipSupported, setPipSupported] = useState(false);
   const [pipActive, setPipActive] = useState(false);
 
@@ -434,112 +439,169 @@ export function useVideoPlayer(url: string | null, direct = false) {
     const video = videoRef.current;
     if (!video) return;
     setVidBufferedPct(0);
-    setVidLoading(Boolean(url));
-    if (!url) { video.src = ""; video.load(); return; }
+    setVidDuration(0);
+    setVidTime(0);
+    setPlaybackStatus(url ? "loading" : "ready");
+    if (!url) return;
+
+    const source = new AbortController();
+    const supportsNative = Boolean(video.canPlayType("application/vnd.apple.mpegurl"));
+    const useHlsJs = !(supportsNative && nativeUrl) && Hls.isSupported();
     let hls: Hls | null = null;
+    let deadline: number | null = null;
     let recoveryTimer: number | null = null;
     let recoveryAttempts = 0;
-    const clearRecovery = (resetAttempts = false) => {
-      if (recoveryTimer != null) window.clearTimeout(recoveryTimer);
+    let attemptedMediaRecovery = false;
+    let waitingForMetadata = false;
+    let restorePosition = resumePosition;
+    let lastTime = video.currentTime;
+    let failed = false;
+
+    const clearTimers = () => {
+      if (deadline !== null) window.clearTimeout(deadline);
+      if (recoveryTimer !== null) window.clearTimeout(recoveryTimer);
+      deadline = null;
       recoveryTimer = null;
-      if (resetAttempts) recoveryAttempts = 0;
+    };
+    const markReady = () => {
+      if (failed || waitingForMetadata) return;
+      clearTimers();
+      recoveryAttempts = 0;
+      attemptedMediaRecovery = false;
+      setPlaybackStatus("ready");
+    };
+    const fail = () => {
+      if (failed) return;
+      failed = true;
+      clearTimers();
+      setPlaybackStatus("error");
+      hls?.stopLoad();
+      video.pause();
+    };
+    const startPlayback = () => {
+      void playVideo(video, source.signal).catch((error: unknown) => {
+        if (source.signal.aborted) return;
+        if (error instanceof DOMException && error.name === "NotAllowedError") markReady();
+        else fail();
+      });
+    };
+    const dataReady = () => !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+    const checkReadiness = () => {
+      if (dataReady()) markReady();
     };
     const recoverPlayback = () => {
       recoveryTimer = null;
-      if (video.paused || video.ended || recoveryAttempts >= 3) return;
+      if (video.ended) return;
       recoveryAttempts += 1;
-      const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       if (hls) {
-        hls.startLoad(Math.max(0, resumeAt - 0.25));
-        void playVideo(video);
+        hls.startLoad(waitingForMetadata ? resumePosition || -1 : video.currentTime);
+        if (!waitingForMetadata) startPlayback();
       } else {
-        const restorePosition = () => {
-          if (resumeAt > 0 && Number.isFinite(video.duration)) {
-            video.currentTime = Math.min(resumeAt, Math.max(0, video.duration - 0.1));
-          }
-          void playVideo(video);
-        };
-        video.addEventListener("loadedmetadata", restorePosition, { once: true });
+        if (!waitingForMetadata) restorePosition = video.currentTime;
+        waitingForMetadata = true;
         video.load();
       }
       if (recoveryAttempts < 3) {
         recoveryTimer = window.setTimeout(recoverPlayback, 6_000);
       }
     };
-    const scheduleRecovery = () => {
-      setVidLoading(true);
-      if (recoveryTimer != null || recoveryAttempts >= 3) return;
-      recoveryTimer = window.setTimeout(recoverPlayback, 6_000);
+    const beginBuffering = () => {
+      if (failed) return;
+      setPlaybackStatus("loading");
+      if (deadline !== null) return;
+      deadline = window.setTimeout(fail, 35_000);
+      if (recoveryAttempts < 3) recoveryTimer = window.setTimeout(recoverPlayback, 6_000);
     };
-    const markHealthy = () => clearRecovery(true);
-    const stopRecovery = () => clearRecovery();
-    video.addEventListener("waiting", scheduleRecovery);
-    video.addEventListener("stalled", scheduleRecovery);
-    video.addEventListener("playing", markHealthy);
-    video.addEventListener("timeupdate", markHealthy);
-    video.addEventListener("pause", stopRecovery);
-    video.addEventListener("ended", stopRecovery);
-    if (direct) {
-      video.src = url;
-      void playVideo(video);
-    } else if (Hls.isSupported()) {
+    const onWaiting = () => {
+      lastTime = video.currentTime;
+      if (dataReady()) markReady();
+      else if (!video.paused || deadline !== null) beginBuffering();
+    };
+    const onSeeking = () => {
+      lastTime = video.currentTime;
+      beginBuffering();
+    };
+    const onTimeUpdate = () => {
+      const advanced = video.currentTime > lastTime;
+      lastTime = video.currentTime;
+      if (!video.paused && !video.seeking && (advanced || dataReady())) markReady();
+    };
+    const onPlaying = () => {
+      if (!video.seeking) markReady();
+    };
+    const onMetadata = () => {
+      if (!waitingForMetadata) return;
+      waitingForMetadata = false;
+      if (!hls && restorePosition > 0) {
+        const end = Number.isFinite(video.duration) ? Math.max(0, video.duration - 0.1) : restorePosition;
+        video.currentTime = Math.min(restorePosition, end);
+      }
+      lastTime = video.currentTime;
+      if (!hls) startPlayback();
+    };
+    const listeners = {
+      loadedmetadata: onMetadata,
+      loadeddata: checkReadiness,
+      canplay: checkReadiness,
+      progress: checkReadiness,
+      seeked: checkReadiness,
+      waiting: onWaiting,
+      stalled: onWaiting,
+      seeking: onSeeking,
+      playing: onPlaying,
+      timeupdate: onTimeUpdate,
+      pause: markReady,
+      ended: markReady,
+      error: fail,
+    };
+    for (const [event, listener] of Object.entries(listeners)) video.addEventListener(event, listener);
+
+    beginBuffering();
+    if (useHlsJs) {
+      waitingForMetadata = true;
       hls = new Hls({
+        startPosition: resumePosition || -1,
         xhrSetup: (xhr) => {
           const token = getToken();
           if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
         },
       });
-      hls.loadSource(url);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => void playVideo(video));
+      hls.on(Hls.Events.MANIFEST_PARSED, startPlayback);
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          hls?.startLoad(Math.max(0, video.currentTime - 0.25));
-          scheduleRecovery();
-          return;
-        }
+        if (!data.fatal || failed) return;
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls?.recoverMediaError();
-          scheduleRecovery();
+          if (!attemptedMediaRecovery) {
+            attemptedMediaRecovery = true;
+            waitingForMetadata = true;
+            hls?.recoverMediaError();
+          }
+          beginBuffering();
+        } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          beginBuffering();
+        } else {
+          fail();
         }
       });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = url;
-      void playVideo(video);
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    } else if (supportsNative) {
+      waitingForMetadata = restorePosition > 0;
+      video.src = nativeUrl ?? url;
+      if (!waitingForMetadata) startPlayback();
+    } else {
+      fail();
     }
     return () => {
-      clearRecovery();
-      video.removeEventListener("waiting", scheduleRecovery);
-      video.removeEventListener("stalled", scheduleRecovery);
-      video.removeEventListener("playing", markHealthy);
-      video.removeEventListener("timeupdate", markHealthy);
-      video.removeEventListener("pause", stopRecovery);
-      video.removeEventListener("ended", stopRecovery);
-      hls?.destroy();
-    };
-  }, [url, direct]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    const showLoading = () => setVidLoading(true);
-    const hideLoading = () => setVidLoading(false);
-    for (const event of ["loadstart", "waiting", "stalled", "seeking"] as const) {
-      video.addEventListener(event, showLoading);
-    }
-    for (const event of ["canplay", "playing", "seeked", "error"] as const) {
-      video.addEventListener(event, hideLoading);
-    }
-    return () => {
-      for (const event of ["loadstart", "waiting", "stalled", "seeking"] as const) {
-        video.removeEventListener(event, showLoading);
-      }
-      for (const event of ["canplay", "playing", "seeked", "error"] as const) {
-        video.removeEventListener(event, hideLoading);
+      source.abort();
+      clearTimers();
+      for (const [event, listener] of Object.entries(listeners)) video.removeEventListener(event, listener);
+      if (hls) hls.destroy();
+      else {
+        video.removeAttribute("src");
+        video.load();
       }
     };
-  }, [url]);
+  }, [url, nativeUrl, resumePosition, retry]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -607,7 +669,7 @@ export function useVideoPlayer(url: string | null, direct = false) {
   const togglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) void v.play(); else v.pause();
+    if (v.paused) void v.play().catch(() => {}); else v.pause();
   };
 
   const seekTo = (pct: number) => {
@@ -698,7 +760,9 @@ export function useVideoPlayer(url: string | null, direct = false) {
     vidTime,
     setVidTime,
     vidBufferedPct,
-    vidLoading,
+    vidLoading: playbackStatus === "loading",
+    vidError: playbackStatus === "error",
+    retryPlayback: () => setRetry((attempt) => attempt + 1),
     togglePlay,
     toggleMute,
     seekTo,

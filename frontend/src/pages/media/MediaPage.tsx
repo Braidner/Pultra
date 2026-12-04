@@ -572,20 +572,16 @@ export function MediaPage({
   // ── Callbacks ─────────────────────────────────────────────────────────────
 
   const playResume = async (it: ResumeItem) => {
-    if (it.kind === "movie") {
-      nav(`/media/jellyfin/movie/${it.id}?autoplay=1&play=${encodeURIComponent(it.id)}&title=${encodeURIComponent(it.title)}`, {
-        state: { ...returnState(), autoplay: true, autoplayItemId: it.id, autoplayTitle: it.title },
-      });
+    const path = it.kind === "movie"
+      ? `/media/jellyfin/movie/${it.id}`
+      : it.seriesId && `/media/jellyfin/series/${it.seriesId}`;
+    if (!path) {
+      toast.error("Не удалось открыть страницу сериала для продолжения просмотра");
       return;
     }
-    if (it.seriesId) {
-      nav(`/media/jellyfin/series/${it.seriesId}?autoplay=1&play=${encodeURIComponent(it.id)}&title=${encodeURIComponent(it.title)}`, {
-        state: { ...returnState(), autoplay: true, autoplayItemId: it.id, autoplayTitle: it.title },
-      });
-      return;
-    }
-
-    toast.error("Не удалось открыть страницу сериала для продолжения просмотра");
+    const search = new URLSearchParams({ autoplay: "1", play: it.id, title: it.title });
+    if (it.positionSeconds && it.positionSeconds > 0) search.set("resume", String(it.positionSeconds));
+    nav({ pathname: path, search: search.toString() }, { state: returnState() });
   };
 
   const onWatchNow = async (url: string, title: string, key: string) => {

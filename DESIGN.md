@@ -171,8 +171,9 @@ This is not console drift — it is media's own vocabulary, and it wins inside t
 
 ## 3. Typography
 
-**UI / Body / Mono Font:** Syne (variable, weights 400–800), with `system-ui, -apple-system, sans-serif` fallback.
-**Cinematic Display Font:** Oswald (weights 600–700), with `var(--font)` (Syne) fallback — loaded via the `index.html` Google Fonts link.
+**UI / Body / Mono Font.** Pultra serves Syne (variable, 400–800, Latin, Latin Extended and Greek) and uses the existing Geist variable font for Cyrillic, which Syne does not cover.
+
+**Cinematic Display Font.** Pultra serves Oswald (variable, 200–700, including Cyrillic and Latin). Media uses weights 600–700. Both families load from local WOFF2 files with `font-display: swap`.
 
 **Character:** Syne carries the whole console — display, UI, labels, and (as the "mono" role, same face with `font-feature-settings: "tnum" 1`) tabular figures; there is no separate monospace face in production. The one deliberate second face is **Oswald**, a condensed grotesque used *only* for the cinematic media register: the library/detail hero titles (`text-hero`/`text-cinematic`), the discover section labels, and the giant watermark rank numerals. Its condensed weight is what makes the media theatre read as cinema rather than console. Fixed rem sizing throughout the console; fluid only for the media hero.
 
@@ -254,5 +255,5 @@ The media detail pages (`/media/series|movie/:id`) render a full-bleed backdrop 
 - **Don't** decorate with the red accent or its glow. A resting, non-primary surface never glows — the Glow-Means-Live Rule.
 - **Don't** set body copy in `--muted` — it's tuned to recede as a label and fails contrast as reading text. Use `--ink` / `--ink-soft`.
 - **Don't** flip the light theme to white paper. It is a cool slate (`#e4e8f0`) that keeps the console mood in daylight.
-- **Don't** introduce a *third* type family or a real monospace face. Syne for the console, Oswald for the media cinematic display, `tnum` for figures — that's the whole system.
+- Use the console stack for UI, Oswald for cinematic display, and `tnum` for figures.
 - **Don't** use glassmorphism as a default surface. Backdrop-blur is reserved for the modal/drawer overlay scrim, not for content cards.

@@ -291,7 +291,7 @@ export function MediaSeriesPage({
     });
   }, [d, id, location.search, location.state, nav, source]);
 
-  const play = async (jellyfinId: string, title: string) => {
+  const play = async (jellyfinId: string, title: string, resumePosition = 0) => {
     let playInfo = null;
     try {
       setBusy(jellyfinId);
@@ -306,6 +306,8 @@ export function MediaSeriesPage({
       setPlayer({
         itemId: jellyfinId,
         url: playInfo.url,
+        nativeUrl: playInfo.nativeUrl,
+        resumePosition,
         title,
         playSessionId: playInfo.playSessionId,
         mediaSourceId: playInfo.mediaSourceId,
@@ -440,7 +442,9 @@ export function MediaSeriesPage({
     if (autoplayConsumedRef.current === key) return;
     autoplayConsumedRef.current = key;
 
-    void play(target.jellyfinId, searchParams.get("title") ?? state?.autoplayTitle ?? target.title);
+    const position = Number(searchParams.get("resume"));
+    const resumePosition = requestedId === target.jellyfinId && Number.isFinite(position) && position > 0 ? position : 0;
+    void play(target.jellyfinId, searchParams.get("title") ?? state?.autoplayTitle ?? target.title, resumePosition);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d, id, location.state, searchParams, source]);
 

@@ -1777,6 +1777,7 @@ export interface ResumeItem {
   title: string;
   kind: "movie" | "episode";
   positionPct: number;
+  positionSeconds?: number;
   year: number | null;
   seriesId: string | null;
 }
@@ -2022,6 +2023,7 @@ export function jellyfinBackdropUrl(id: string): string {
 // Получить HLS-путь (под бэкенд-прокси) для воспроизведения элемента.
 export interface MediaPlayInfo {
   url: string;
+  nativeUrl?: string;
   playSessionId: string | null;
   mediaSourceId: string | null;
   linked: boolean;
@@ -2030,7 +2032,8 @@ export interface MediaPlayInfo {
 
 export async function getMediaPlayUrl(id: string): Promise<MediaPlayInfo | null> {
   try {
-    const res = await apiFetch(`/api/media/play/${encodeURIComponent(id)}`);
+    const native = document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
+    const res = await apiFetch(`/api/media/play/${encodeURIComponent(id)}${native ? "?native=1" : ""}`);
     if (!res.ok) return null;
     const body = (await res.json()) as MediaPlayInfo;
     return body.url ? body : null;

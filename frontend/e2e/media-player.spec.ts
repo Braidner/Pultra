@@ -55,6 +55,7 @@ async function mockAuthenticatedMedia(
   page: Page,
   resumeAfterDetail: boolean,
   detail = seriesDetail,
+  role: "media" | "admin" = "media",
 ) {
   let detailOpened = false;
 
@@ -71,7 +72,7 @@ async function mockAuthenticatedMedia(
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
     if (path === "/api/auth/me") {
-      return json({ id: "user-1", username: "viewer", role: "media" });
+      return json({ id: "user-1", username: "viewer", role });
     }
     if (path === "/api/version") return json({ version: "test" });
     if (path === "/api/media") {
@@ -140,22 +141,105 @@ async function mockAuthenticatedMedia(
       path === "/api/media/pending-titles" ||
       path === "/api/media/statuses" ||
       path === "/api/media/preferences" ||
-      path === "/api/tasks"
+      path === "/api/tasks" ||
+      path === "/api/hermes/log" ||
+      path === "/api/hermes/tasks" ||
+      path === "/api/settings/users" ||
+      path === "/api/settings/jellyfin-users" ||
+      path === "/api/settings/services"
     ) {
       return json([]);
     }
     if (path === "/api/docker/containers") return json({ configured: false, containers: [] });
     if (path === "/api/adguard") return json({ configured: false });
-    return json([]);
+    if (path === "/api/settings/env") return json({ groups: [] });
+    if (path === "/api/poster-cache/status") return json({ configured: false, sources: {} });
+    return json({ configured: false });
   });
 }
+
+test("opens Media and its tabs from every main section without reloading", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false, seriesDetail, "admin");
+  await page.goto("/");
+  const documentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+
+  for (const [section, path] of [
+    ["Обзор", "/"],
+    ["Музыка", "/music"],
+    ["Настройки", "/settings"],
+    ["Система", "/system"],
+  ]) {
+    await page.getByRole("link", { name: section, exact: true }).click();
+    await expect(page).toHaveURL(new URL(path, page.url()).href);
+    await page.getByRole("link", { name: "Медиа", exact: true }).click();
+    await expect(page.locator("#media-page").getByText("Тестовый сериал").last()).toBeVisible();
+    await page.getByRole("tab", { name: "Дискавери" }).click();
+    await expect(page).toHaveURL(/\/media\/discover$/);
+    await expect(page.getByText("СЕРИАЛЫ В БИБЛИОТЕКЕ", { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("#media-page").getByText("Тестовый сериал").last()).toBeVisible();
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);
+  }
+});
+
+test("recovers from a missing Media chunk after a deployment", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false, seriesDetail, "admin");
+  // The original document references an old entry point. The reloaded
+  // document gets the current build and a different URL for the Media chunk.
+  await page.route(/\/OverviewPage(?:\.tsx|-[^/]+\.js)(?:\?|$)/, (route) =>
+    route.fulfill({ contentType: "application/javascript", body: "export const OverviewPage = () => null;" }));
+  await page.route((url) => url.pathname === "/", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(
+      /src="(\/(?:src|assets)\/)((?:main\.tsx|index-[^"]+\.js))"/,
+      'src="$1previous-$2"',
+    );
+    await route.fulfill({ body, contentType: "text/html" });
+  });
+  await page.route(/\/(?:src\/previous-(?:main|App)\.tsx|assets\/previous-index-[^/]+\.js)$/, async (route) => {
+    const url = route.request().url().replace("/previous-", "/");
+    const response = await route.fetch({ url });
+    const body = (await response.text())
+      .replace('/src/App.tsx"', '/src/previous-App.tsx"')
+      .replace(/MediaRoutes(?=\.tsx|-[\w-]+\.js)/g, "OldMediaRoutes");
+    await route.fulfill({ body, contentType: "application/javascript" });
+  });
+  let missingChunk = false;
+  await page.route(/\/OldMediaRoutes(?:\.tsx|-[^/]+\.js)(?:\?|$)/, (route) => {
+    missingChunk = true;
+    return route.fulfill({ status: 404, body: "Old build asset removed" });
+  });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Медиа", exact: true }).click();
+  await expect(page.locator("#media-page").getByText("Тестовый сериал").last()).toBeVisible({ timeout: 15_000 });
+  expect(missingChunk).toBe(true);
+});
+
+test("keeps navigation accessible if the Media chunk is still missing after retry", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false, seriesDetail, "admin");
+  await page.addInitScript(() => {
+    sessionStorage.setItem("test-document-loads", String(Number(sessionStorage.getItem("test-document-loads")) + 1));
+  });
+  await page.route(/\/MediaRoutes(?:\.tsx|-[^/]+\.js)(?:\?|$)/, (route) =>
+    route.fulfill({ status: 404, headers: { "cache-control": "no-store" }, body: "Build asset missing" }));
+  await page.goto("/");
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.getByRole("link", { name: "Медиа", exact: true }).click(),
+  ]);
+  await expect(page.getByRole("alert").getByRole("button", { name: "Обновить страницу" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("test-document-loads"))).toBe("2");
+  await page.getByRole("link", { name: "Обзор", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
 
 test("refreshes continue watching after returning from a series", async ({ page }) => {
   await mockAuthenticatedMedia(page, true);
   await page.goto("/media");
 
   await expect(page.getByText("ПРОДОЛЖИТЬ ПРОСМОТР")).toHaveCount(0);
-  await page.getByText("Тестовый сериал", { exact: true }).last().click();
+  await page.getByRole("button", { name: "Подробнее", exact: true }).click();
   await expect(page).toHaveURL(/\/media\/series\/101$/);
   await page.goBack();
 
@@ -256,44 +340,118 @@ test("shows a loading indicator until video starts playing", async ({ page }) =>
   await expect(loading).toBeVisible();
 
   await page.locator("video").evaluate((element) => {
+    element.dispatchEvent(new Event("loadedmetadata"));
     element.dispatchEvent(new Event("playing"));
   });
   await expect(loading).toHaveCount(0);
 });
 
-test("restarts playback when buffering remains stalled", async ({ page }) => {
-  await page.clock.install();
+async function mockNativeHls(page: Page) {
   await page.addInitScript(() => {
-    (window as Window & { __playerPlayCalls?: number }).__playerPlayCalls = 0;
-    HTMLMediaElement.prototype.play = function () {
-      (window as Window & { __playerPlayCalls?: number }).__playerPlayCalls =
-        ((window as Window & { __playerPlayCalls?: number }).__playerPlayCalls ?? 0) + 1;
-      return Promise.resolve();
+    HTMLMediaElement.prototype.canPlayType = (type) => type.includes("mpegurl") ? "probably" : "";
+    HTMLMediaElement.prototype.play = async function () {
+      this.dataset.playAttempts = String(Number(this.dataset.playAttempts ?? 0) + 1);
     };
+    HTMLMediaElement.prototype.load = function () {
+      this.dataset.loadAttempts = String(Number(this.dataset.loadAttempts ?? 0) + 1);
+    };
+    const sourceUrls = new WeakMap<HTMLMediaElement, string>();
+    Object.defineProperty(HTMLMediaElement.prototype, "src", {
+      get() { return sourceUrls.get(this) ?? ""; },
+      set(url: string) { sourceUrls.set(this, url); },
+    });
   });
+  await page.route(/\/api\/media\/play\/episode-1(?:\?|$)/, (route) => route.fulfill({
+    json: {
+      url: "/api/media/jellyfin/test-stream.m3u8",
+      nativeUrl: "/api/media/hls/test-ticket/master.m3u8",
+      playSessionId: "play-session-1",
+      mediaSourceId: "episode-1",
+      linked: true,
+    },
+  }));
+}
+
+test("clears loading when native HLS resumes after a seek without another playing event", async ({ page }) => {
   await mockAuthenticatedMedia(page, false);
+  await mockNativeHls(page);
+  await page.goto("/media/jellyfin/series/series-1?autoplay=1&play=episode-1&resume=32");
+
+  const video = page.locator("video");
+  const loading = page.getByRole("status", { name: "Видео загружается" });
+  await expect(video).toHaveJSProperty("src", "/api/media/hls/test-ticket/master.m3u8");
+  await video.evaluate((element) => {
+    Object.defineProperties(element, {
+      duration: { value: 100 },
+      paused: { value: false },
+      currentTime: { value: 0, writable: true },
+      readyState: { value: HTMLMediaElement.HAVE_CURRENT_DATA },
+      seeking: { value: false, writable: true },
+    });
+    element.dispatchEvent(new Event("loadedmetadata"));
+  });
+  await expect(video).toHaveJSProperty("currentTime", 32);
+  await video.evaluate((element) => {
+    element.dispatchEvent(new Event("playing"));
+    Object.defineProperty(element, "seeking", { value: true });
+    element.dispatchEvent(new Event("seeking"));
+    element.dispatchEvent(new Event("waiting"));
+    // A timeupdate caused by the actual jump should not hide the spinner.
+    element.currentTime = 90;
+    element.dispatchEvent(new Event("timeupdate"));
+  });
+  await expect(loading).toBeVisible();
+  await video.evaluate((element) => {
+    Object.defineProperty(element, "seeking", { value: false });
+    element.currentTime = 90.3;
+    element.dispatchEvent(new Event("timeupdate"));
+  });
+  await expect(loading).toHaveCount(0);
+});
+
+test("replaces a silent startup stall with a retry action", async ({ page }) => {
+  await page.clock.install();
+  await mockAuthenticatedMedia(page, false);
+  await page.route("**/api/media/jellyfin/test-stream.m3u8", () => new Promise(() => {}));
+  await page.goto("/media/series/101");
+  await page.getByTitle("Воспроизвести").first().click();
+  const loading = page.getByRole("status", { name: "Видео загружается" });
+  await expect(loading).toBeVisible();
+
+  await page.clock.fastForward(40_000);
+  await expect(page.getByRole("alert").getByRole("button", { name: "Повторить" })).toBeVisible();
+  await expect(loading).toHaveCount(0);
+  await page.getByRole("button", { name: "Повторить" }).click();
+  await expect(loading).toBeVisible();
+});
+
+test("restarts stalled native playback and restores the position on metadata", async ({ page }) => {
+  await page.clock.install();
+  await mockAuthenticatedMedia(page, false);
+  await mockNativeHls(page);
   await page.goto("/media/series/101");
   await page.getByTitle("Воспроизвести").first().click();
 
-  await page.locator("video").evaluate((element) => {
-    (window as Window & { __playerPlayCalls?: number }).__playerPlayCalls = 0;
+  const video = page.locator("video");
+  await expect(video).toHaveAttribute("data-play-attempts", "1");
+  await video.evaluate((element) => {
     Object.defineProperties(element, {
       paused: { configurable: true, value: false },
       ended: { configurable: true, value: false },
       duration: { configurable: true, value: 100 },
       currentTime: { configurable: true, value: 12, writable: true },
     });
+    element.dispatchEvent(new Event("playing"));
     element.dispatchEvent(new Event("waiting"));
   });
   await page.clock.fastForward(7_000);
-
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () => (window as Window & { __playerPlayCalls?: number }).__playerPlayCalls ?? 0,
-      ),
-    )
-    .toBeGreaterThan(0);
+  await expect(video).toHaveAttribute("data-load-attempts", "1");
+  await video.evaluate((element) => {
+    element.currentTime = 0;
+    element.dispatchEvent(new Event("loadedmetadata"));
+  });
+  await expect(video).toHaveAttribute("data-play-attempts", "2");
+  await expect(video).toHaveJSProperty("currentTime", 12);
 });
 
 test("removes the cinematic vignette while video is playing", async ({ page }) => {

@@ -1111,7 +1111,7 @@ async function checkVideoTransport(itemId: string, ctx: MediaUserContext, user: 
   return true;
 }
 
-export async function jellyfinProxy(subpath: string, query: URLSearchParams, ctx: MediaUserContext): Promise<Response> {
+export async function jellyfinProxy(subpath: string, query: URLSearchParams, ctx: MediaUserContext, range?: string): Promise<Response> {
   if (!config.media.jellyfin.configured) throw new Error("Jellyfin не настроен");
   const id = videoProxyItem(subpath);
   if (!id) return new Response(null, { status: 404 });
@@ -1122,7 +1122,11 @@ export async function jellyfinProxy(subpath: string, query: URLSearchParams, ctx
   for (const [k, v] of query.entries()) {
     if (!/^(api_key|apikey|x-emby-token|access_token|userid)$/i.test(k)) url.searchParams.append(k, v);
   }
-  const upstream = await fetch(url, { headers, signal: AbortSignal.timeout(30_000), redirect: "error" });
+  const upstream = await fetch(url, {
+    headers: { ...headers, ...(range ? { Range: range, "Accept-Encoding": "identity" } : {}) },
+    signal: AbortSignal.timeout(30_000),
+    redirect: "error",
+  });
   await checkPlaybackResponse(upstream, user, ctx);
   return upstream;
 }

@@ -42,10 +42,20 @@ export default defineConfig({
         ],
       },
       workbox: {
+        globPatterns: ["**/*.{js,css,html,woff2}"],
         // iOS treats an <a download> click as a navigation. Never let the SPA
         // navigation fallback replace API/Jellyfin responses with index.html.
         navigateFallbackDenylist: [/^\/api\//, /^\/jf(?:\/|$)/, /^\/healthz$/],
         runtimeCaching: [
+          {
+            // Keep authenticated playback and native byte-range requests on the network.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && (
+              url.pathname.startsWith("/api/media/jellyfin/") ||
+              url.pathname.startsWith("/api/media/hls/") ||
+              url.pathname.startsWith("/api/media/play/")
+            ),
+            handler: "NetworkOnly",
+          },
           {
             // Collections belong to a signed-in user. Tickets and original audio also bypass Cache Storage.
             urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/api/music/"),

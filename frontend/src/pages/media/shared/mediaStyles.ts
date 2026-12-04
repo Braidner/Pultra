@@ -76,13 +76,13 @@ export const media = {
   libHeroBody:
     "relative z-[1] flex h-full max-w-[660px] flex-col justify-end px-[52px] pb-12 max-narrow:px-6",
   libEyebrow:
-    "mb-2.5 flex items-center gap-[9px] [font-family:Syne,var(--font)] text-2xs font-extrabold uppercase tracking-6 text-white/40",
+    "mb-2.5 flex items-center gap-[9px] font-ui text-2xs font-extrabold uppercase tracking-6 text-white/40",
   libHeroTitle:
-    "mb-3.5 [font-family:Oswald,var(--font)] text-hero font-bold leading-[0.92] text-white max-narrow:text-5xl",
+    "mb-3.5 font-cinematic text-hero font-bold leading-[0.92] text-white max-narrow:text-5xl",
   libHeroMeta: "mb-3.5 flex flex-wrap items-center gap-2",
   libActions: "mb-6 flex flex-wrap gap-3",
   playButton:
-    "flex h-auto cursor-pointer items-center gap-2 rounded-[7px] border-0 bg-[var(--bc,var(--accent))] px-[26px] py-3 [font-family:Syne,var(--font)] text-body font-bold tracking-2 text-white transition-[filter,transform] shadow-[0_14px_34px_rgba(229,51,51,0.24),inset_0_1px_0_rgba(255,255,255,0.18)] hover:brightness-[1.12] hover:-translate-y-0.5 hover:shadow-[0_18px_42px_rgba(229,51,51,0.28),inset_0_1px_0_rgba(255,255,255,0.20)] tracking-2 transition-all duration-300 ease-out disabled:pointer-events-none disabled:opacity-55",
+    "flex h-auto cursor-pointer items-center gap-2 rounded-[7px] border-0 bg-[var(--bc,var(--accent))] px-[26px] py-3 font-ui text-body font-bold tracking-2 text-white transition-[filter,transform] shadow-[0_14px_34px_rgba(229,51,51,0.24),inset_0_1px_0_rgba(255,255,255,0.18)] hover:brightness-[1.12] hover:-translate-y-0.5 hover:shadow-[0_18px_42px_rgba(229,51,51,0.28),inset_0_1px_0_rgba(255,255,255,0.20)] tracking-2 transition-all duration-300 ease-out disabled:pointer-events-none disabled:opacity-55",
   progRow: "flex max-w-[360px] items-center gap-3",
   progTrack: "h-1 flex-1 overflow-hidden rounded bg-white/15",
   progFill: "h-full rounded",
@@ -90,7 +90,7 @@ export const media = {
   section: "mt-8",
   sectionHead: "mb-3 flex items-center gap-3",
   sectionTitle:
-    "[font-family:Syne,var(--font)] text-xs font-extrabold uppercase tracking-5 text-ink",
+    "font-ui text-xs font-extrabold uppercase tracking-5 text-ink",
   countBadge:
     "rounded-full bg-surface px-2 py-0.5 font-mono text-2xs text-muted",
   hTrack:
@@ -99,7 +99,7 @@ export const media = {
   railHeaderInset: "px-[clamp(22px,4vw,56px)] max-mob:px-5",
   posterRow: "gap-5",
   scanButton:
-    "ml-auto flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-hair bg-raise px-3 py-2 [font-family:Syne,var(--font)] text-data font-bold uppercase tracking-3 text-muted transition-colors hover:text-ink",
+    "ml-auto flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-hair bg-raise px-3 py-2 font-ui text-data font-bold uppercase tracking-3 text-muted transition-colors hover:text-ink",
   filterTabs: "mb-4 flex flex-wrap gap-2",
   filterTab:
     "rounded-full border border-hair bg-surface px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-ink",
@@ -143,7 +143,7 @@ export const media = {
   heroDesc:
     "mb-5 max-w-[420px] text-body leading-relaxed text-white/70 line-clamp-2",
   heroGhostBtn:
-    "flex h-auto cursor-pointer items-center gap-2 rounded-[7px] border border-white/30 bg-transparent px-[22px] py-3 [font-family:Syne,var(--font)] text-body font-bold tracking-2 text-white/90 shadow-none transition-colors hover:-translate-y-0.5 hover:border-white/58 hover:bg-white/[0.075] hover:text-white hover:shadow-none focus-visible:border-white/55 focus-visible:ring-white/35 active:bg-white/[0.055] tracking-2 transition-all duration-300 ease-out disabled:pointer-events-none disabled:opacity-55",
+    "flex h-auto cursor-pointer items-center gap-2 rounded-[7px] border border-white/30 bg-transparent px-[22px] py-3 font-ui text-body font-bold tracking-2 text-white/90 shadow-none transition-colors hover:-translate-y-0.5 hover:border-white/58 hover:bg-white/[0.075] hover:text-white hover:shadow-none focus-visible:border-white/55 focus-visible:ring-white/35 active:bg-white/[0.055] tracking-2 transition-all duration-300 ease-out disabled:pointer-events-none disabled:opacity-55",
   heroLoadingSheen:
     "pointer-events-none absolute inset-0 z-[1] animate-[skel-pulse_1.4s_ease-in-out_infinite] bg-[linear-gradient(100deg,transparent_0%,rgba(255,255,255,0.045)_45%,transparent_78%)]",
 
@@ -153,20 +153,20 @@ export const media = {
   discHeaderIcon:
     "grid size-14 shrink-0 place-items-center rounded-2xl bg-surface text-accent",
   discHeaderTitle:
-    "[font-family:Oswald,var(--font)] text-[34px] font-bold uppercase leading-none text-ink",
+    "font-cinematic text-[34px] font-bold uppercase leading-none text-ink",
   discHeaderSub: "mt-1 font-mono text-data text-muted",
   discShuffleBtn:
-    "ml-auto flex cursor-pointer items-center gap-2 rounded-[11px] border border-hair bg-surface px-4 py-2 [font-family:Syne,var(--font)] text-cell font-bold tracking-2 text-ink transition-colors hover:border-accent hover:text-accent",
+    "ml-auto flex cursor-pointer items-center gap-2 rounded-[11px] border border-hair bg-surface px-4 py-2 font-ui text-cell font-bold tracking-2 text-ink transition-colors hover:border-accent hover:text-accent",
   discSection: "mb-11",
   discSecHead: "mb-3 flex items-center gap-3",
   discSecLabel:
-    "[font-family:Oswald,var(--font)] text-xl font-bold uppercase tracking-3 text-ink",
+    "font-cinematic text-xl font-bold uppercase tracking-3 text-ink",
   discSecLink:
     "cursor-pointer border-0 bg-transparent p-0 text-left transition-colors hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
   discSecLine: "h-px flex-1 bg-hair",
   discSecCount: "font-mono text-data text-muted",
   posterRankBadge:
-    "pointer-events-none absolute bottom-1 right-1 z-[1] select-none [font-family:Oswald,var(--font)] text-[52px] font-bold leading-none text-white/[0.07]",
+    "pointer-events-none absolute bottom-1 right-1 z-[1] select-none font-cinematic text-[52px] font-bold leading-none text-white/[0.07]",
 
   // Search toggle in discover
   discSearchBar: "mb-6 flex items-stretch gap-2",

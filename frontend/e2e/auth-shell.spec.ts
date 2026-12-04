@@ -1,5 +1,30 @@
 import { expect, test } from "@playwright/test";
 
+test("loads the UI and cinema fonts locally for Latin and Cyrillic text", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.route("**/api/auth/setup-status", (route) => route.fulfill({ json: { setupRequired: false } }));
+  await page.goto("/");
+  const faces = await page.evaluate(async () => {
+    const result: string[] = [];
+    for (const [font, text] of [
+      ['800 20px "Syne Variable"', "Pultra"],
+      ['800 20px "Geist Cyrillic"', "Настройки"],
+      ['600 20px "Oswald Variable"', "Library"],
+      ['700 20px "Oswald Variable"', "Библиотека"],
+    ]) {
+      result.push(...(await document.fonts.load(font, text)).map((face) => face.status));
+    }
+    return result;
+  });
+  expect(faces).toEqual(["loaded", "loaded", "loaded", "loaded"]);
+  expect(requests.some((url) => /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url))).toBe(false);
+  for (const asset of ["syne-latin", "geist-cyrillic", "oswald-latin", "oswald-cyrillic"]) {
+    expect(requests.some((url) => new URL(url).origin === new URL(page.url()).origin
+      && new URL(url).pathname.includes(asset) && new URL(url).pathname.endsWith(".woff2"))).toBe(true);
+  }
+});
+
 test("renders the Pultra auth shell", async ({ page }) => {
   await page.route("**/api/auth/setup-status", async (route) => {
     await route.fulfill({

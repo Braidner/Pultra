@@ -78,6 +78,7 @@ import {
 } from "../integrations/mediaPreferences.js";
 import { clearPosterCache, getPosterCacheStatus } from "../integrations/posterCache.js";
 import { createJellyfinDownloadTicket } from "./jellyfinDownload.js";
+import { createNativeHlsUrl } from "./nativeHls.js";
 import {
   assertUserCanDownload,
   DownloadQuotaExceededError,
@@ -646,7 +647,14 @@ apiRouter.get("/media/play/:id", async (req, res) => {
     const tv = req.query.client === "tv"
       ? { audioIndex: trackIndex(req.query.audioIndex), subtitleIndex: trackIndex(req.query.subtitleIndex) }
       : undefined;
-    res.json(await getPlaybackPath(req.params.id, mediaUserContext(res), tv));
+    const user = mediaUserContext(res);
+    const playback = await getPlaybackPath(req.params.id, user, tv);
+    if (!tv && req.query.native === "1" && playback.url && playback.linked && user.appUserId) {
+      const nativeUrl = createNativeHlsUrl(playback.url, req.params.id, user.appUserId);
+      res.setHeader("cache-control", "private, no-store");
+      return res.json({ ...playback, nativeUrl });
+    }
+    res.json(playback);
   } catch (e) {
     if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
     logRouteError("jellyfin", req, e);

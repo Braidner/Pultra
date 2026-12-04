@@ -126,7 +126,7 @@ export function MediaMoviePage({
 		return () => window.cancelAnimationFrame(frame);
 	}, [showPicker]);
 
-	const play = async () => {
+	const play = async (resumePosition = 0) => {
 		const playId = d && d !== "loading" ? d.jellyfinId : "";
 		if (!playId) {
 			toast.error("Файл ещё не появился в Jellyfin");
@@ -146,6 +146,8 @@ export function MediaMoviePage({
 			setPlayer({
 				itemId: playId,
 				url: playInfo.url,
+				nativeUrl: playInfo.nativeUrl,
+				resumePosition,
 				title: d.title,
 				playSessionId: playInfo.playSessionId,
 				mediaSourceId: playInfo.mediaSourceId,
@@ -218,7 +220,8 @@ export function MediaMoviePage({
 		if (autoplayConsumedRef.current === key) return;
 		autoplayConsumedRef.current = key;
 
-		void play();
+		const position = Number(searchParams.get("resume"));
+		void play(Number.isFinite(position) && position > 0 ? position : 0);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [d, id, location.state, searchParams, source]);
 
@@ -292,7 +295,7 @@ export function MediaMoviePage({
 								<Button
 									className={ms.playButton}
 									loading={busy}
-									onClick={play}
+									onClick={() => play()}
 								>
 									<svg
 										width="16"

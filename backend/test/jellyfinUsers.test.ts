@@ -237,6 +237,78 @@ test("TV direct playback requires a Pultra JWT and proxies Jellyfin ranges for t
   assert.equal(requests.at(-1)?.headers.get("authorization"), jellyfinUserHeaders("tv-session", id).Authorization);
 });
 
+test("native HLS authenticates playlists and byte ranges for one Jellyfin title", async (t) => {
+  const id = "safari-viewer";
+  const itemId = "1".repeat(32);
+  const otherId = "2".repeat(32);
+  await prisma.appUser.create({ data: {
+    id, username: id, passwordHash: "unused", jellyfinUserId: "jf-safari", jellyfinAccessToken: "safari-session",
+  } });
+  t.after(() => prisma.appUser.delete({ where: { id } }));
+  const requests = mockJellyfin(t, ({ url }) => {
+    if (url.includes("/PlaybackInfo")) return Response.json({
+      MediaSources: [{ Id: itemId, TranscodingUrl: `/videos/${itemId}/master.m3u8?ApiKey=upstream-secret` }],
+    });
+    if (url.includes(`/Items/${itemId}`)) return Response.json({ MediaType: "Video" });
+    if (url.includes("master.m3u8")) return new Response(
+      `#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI="Subtitles/0/subtitles.vtt?api_key=upstream-secret"\n/Videos/${itemId}/main.m3u8?MediaSourceId=${itemId}&api_key=upstream-secret\n`,
+      { headers: { "Content-Type": "application/vnd.apple.mpegurl" } },
+    );
+    if (url.includes("main.m3u8")) return new Response(
+      "#EXTM3U\n#EXTINF:4,\nhls1/main/0.ts?api_key=upstream-secret\n",
+      { headers: { "Content-Type": "application/vnd.apple.mpegurl" } },
+    );
+    return new Response("0123", { status: 206, headers: {
+      "Content-Range": "bytes 20-23/24", "Accept-Ranges": "bytes", "Content-Type": "video/mp2t",
+    } });
+  });
+  const { apiRouter } = await import("../src/api/index.js");
+  const { nativeHlsRouter } = await import("../src/api/nativeHls.js");
+  const { jwtAuth } = await import("../src/middleware/jwtAuth.js");
+  const app = express();
+  app.use("/api/media/hls", nativeHlsRouter);
+  app.use("/api", jwtAuth, apiRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = `http://127.0.0.1:${address.port}`;
+  const token = jwt.sign({ uid: id, sub: id }, config.auth.jwtSecret);
+
+  const playback = await httpFetch(`${base}/api/media/play/${itemId}?native=1`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(playback.status, 200);
+  const { nativeUrl } = await playback.json() as { nativeUrl: string };
+  assert.match(nativeUrl, /^\/api\/media\/hls\//);
+  assert.doesNotMatch(nativeUrl, /upstream-secret|safari-session/);
+  assert.equal((await httpFetch(base + nativeUrl.replace(itemId, otherId))).status, 401);
+  assert.equal((await httpFetch(base + nativeUrl.replace(/\/hls\/[^/]+/, "/hls/invalid"))).status, 401);
+  const ticket = nativeUrl.split("/")[4];
+  assert.equal((await httpFetch(base + "/api/media", { headers: { Authorization: `Bearer ${ticket}` } })).status, 401);
+
+  const manifest = await httpFetch(base + nativeUrl);
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers.get("cache-control"), "private, no-store");
+  const master = await manifest.text();
+  assert.doesNotMatch(master, /upstream-secret/);
+  const variantPath = master.split("\n").find(line => line.includes("main.m3u8"));
+  assert.ok(variantPath?.startsWith("/api/media/hls/"));
+  const variant = await httpFetch(base + variantPath);
+  const segmentPath = (await variant.text()).split("\n").find(line => line.includes("0.ts"));
+  assert.ok(segmentPath?.startsWith("/api/media/hls/"));
+  const segment = await httpFetch(base + segmentPath, { headers: { Range: "bytes=20-23" } });
+  assert.equal(segment.status, 206);
+  assert.equal(segment.headers.get("content-range"), "bytes 20-23/24");
+  assert.equal(await segment.text(), "0123");
+  assert.equal(requests.at(-1)?.headers.get("range"), "bytes=20-23");
+  assert.equal(requests.at(-1)?.headers.get("authorization"), jellyfinUserHeaders("safari-session", id).Authorization);
+
+  await prisma.appUser.update({ where: { id }, data: { active: false } });
+  assert.equal((await httpFetch(base + nativeUrl)).status, 403);
+});
+
 test("TV HLS negotiates tracks while preserving the web profile and reports Direct Play with exact resume", async (t) => {
   const id = "tv-progress";
   const itemId = "d".repeat(32);

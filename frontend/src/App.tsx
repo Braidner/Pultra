@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useTheme } from "./theme.ts";
 import {
@@ -21,30 +21,31 @@ import { Drawer } from "./components/layout/Drawer.tsx";
 import { Sidebar } from "./components/layout/Sidebar.tsx";
 import { TopBar } from "./components/layout/TopBar.tsx";
 import { CommandPalette } from "./components/layout/CommandPalette.tsx";
+import { lazyRoute, RouteErrorBoundary } from "./components/layout/RouteErrorBoundary.tsx";
 import { Skeleton } from "./components/ui/skeleton.tsx";
 
-const OverviewPage = lazy(() =>
+const OverviewPage = lazyRoute(() =>
   import("./pages/overview/OverviewPage.tsx").then((module) => ({
     default: module.OverviewPage,
   })),
 );
-const HermesPage = lazy(() =>
+const HermesPage = lazyRoute(() =>
   import("./pages/system/HermesPage.tsx").then((module) => ({
     default: module.HermesPage,
   })),
 );
-const SystemPage = lazy(() =>
+const SystemPage = lazyRoute(() =>
   import("./pages/system/SystemPage.tsx").then((module) => ({
     default: module.SystemPage,
   })),
 );
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyRoute(() =>
   import("./pages/settings/SettingsPage.tsx").then((module) => ({
     default: module.SettingsPage,
   })),
 );
-const MusicRoutes = lazy(() => import("./pages/music/MusicRoutes").then(({ MusicRoutes }) => ({ default: MusicRoutes })));
-const MediaRoutes = lazy(() =>
+const MusicRoutes = lazyRoute(() => import("./pages/music/MusicRoutes").then(({ MusicRoutes }) => ({ default: MusicRoutes })));
+const MediaRoutes = lazyRoute(() =>
   import("./pages/media/MediaRoutes.tsx").then((module) => ({
     default: module.MediaRoutes,
   })),
@@ -215,23 +216,25 @@ export function App() {
             />
 
             <div id={"router-container"} className={ui.main}>
-              <Suspense fallback={<RouteLoading />}>
-                <Routes>
-                  {role === "admin" && <Route path="/" element={<OverviewPage />} />}
-                  {role === "admin" && <Route path="/hermes" element={<HermesPage />} />}
-                  {role === "admin" && <Route path="/system" element={<SystemPage />} />}
-                  {role === "admin" && <Route path="/settings" element={<SettingsPage />} />}
-                  <Route path="/music/*" element={<MusicRoutes />} />
-                  <Route
-                    path="/media/*"
-                    element={<MediaRoutes allowSystem={role === "admin"} />}
-                  />
-                  <Route
-                    path="*"
-                    element={<Navigate to={role === "media" ? "/media" : "/"} replace />}
-                  />
-                </Routes>
-              </Suspense>
+              <RouteErrorBoundary>
+                <Suspense fallback={<RouteLoading />}>
+                  <Routes>
+                    {role === "admin" && <Route path="/" element={<OverviewPage />} />}
+                    {role === "admin" && <Route path="/hermes" element={<HermesPage />} />}
+                    {role === "admin" && <Route path="/system" element={<SystemPage />} />}
+                    {role === "admin" && <Route path="/settings" element={<SettingsPage />} />}
+                    <Route path="/music/*" element={<MusicRoutes />} />
+                    <Route
+                      path="/media/*"
+                      element={<MediaRoutes allowSystem={role === "admin"} />}
+                    />
+                    <Route
+                      path="*"
+                      element={<Navigate to={role === "media" ? "/media" : "/"} replace />}
+                    />
+                  </Routes>
+                </Suspense>
+              </RouteErrorBoundary>
             </div>
           </div>
         </div>

@@ -20,6 +20,8 @@ import { fmtSize, useVideoPlayer } from "./mediaShared.tsx";
 export type DetailPlayer = {
   itemId: string;
   url: string;
+  nativeUrl?: string;
+  resumePosition?: number;
   title: string;
   playSessionId?: string | null;
   mediaSourceId?: string | null;
@@ -327,6 +329,8 @@ export function DetailHero({
     setVidTime,
     vidBufferedPct,
     vidLoading,
+    vidError,
+    retryPlayback,
     togglePlay,
     toggleMute,
     seekTo,
@@ -335,7 +339,7 @@ export function DetailHero({
     pipActive,
     togglePiP,
     enterNativeFullscreen,
-  } = useVideoPlayer(player?.url ?? null);
+  } = useVideoPlayer(player?.url ?? null, player?.nativeUrl, player?.resumePosition);
   const displayTitle = player?.title ?? title;
   const heroBackdropSrc = backdropSrc ?? (jellyfinId ? jellyfinBackdropUrl(jellyfinId) : undefined);
   const trickplayPreviewImage = trickplayPreview?.url ? trickplayTileUrls[trickplayPreview.url] : null;
@@ -476,7 +480,7 @@ export function DetailHero({
       itemId: player.itemId,
       playSessionId: player.playSessionId,
       mediaSourceId: player.mediaSourceId,
-      positionSeconds: 0,
+      positionSeconds: player.resumePosition ?? 0,
       durationSeconds: vidDuration,
       isPaused: false,
     });
@@ -724,7 +728,7 @@ export function DetailHero({
           <div className="lmono mb-2.5 text-2xs uppercase tracking-6" style={{ color: player ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.38)", transition: "color 0.6s" }}>
             {player ? (vidPlaying ? "▶ ВОСПРОИЗВОДИТСЯ" : "⏸ ПАУЗА") : kindLabel}
           </div>
-          <h1 className="m-0 mb-4 font-[Oswald,var(--font)] text-cinematic font-bold leading-[0.92] tracking-tight-hero text-white max-mob:text-cinematic-mob">{displayTitle}</h1>
+          <h1 className="m-0 mb-4 font-cinematic text-cinematic font-bold leading-[0.92] tracking-tight-hero text-white max-mob:text-cinematic-mob">{displayTitle}</h1>
           <div className="lmono mb-3.5 flex flex-wrap items-center gap-2 text-cell text-white/[0.48]">
             {year && <span>{year}</span>}
             {runtimeLabel && (
@@ -818,6 +822,19 @@ export function DetailHero({
         >
           <LoaderCircle className="size-6 animate-spin motion-reduce:animate-none" strokeWidth={2} aria-hidden="true" />
           <span className="sr-only">Видео загружается</span>
+        </div>
+      )}
+
+      {player && vidError && (
+        <div
+          role="alert"
+          className="absolute left-1/2 top-1/2 z-20 w-max max-w-[90%] -translate-x-1/2 -translate-y-1/2 rounded-card bg-black/75 px-5 py-4 text-center text-white"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <p>Не удалось воспроизвести видео.</p>
+          <button className="mt-3 rounded-lg bg-white/15 px-4 py-2 font-bold" onClick={retryPlayback}>
+            Повторить
+          </button>
         </div>
       )}
 

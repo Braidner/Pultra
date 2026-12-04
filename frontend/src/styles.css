@@ -1,6 +1,27 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "@fontsource-variable/syne";
+@import "@fontsource-variable/oswald";
+
+/* Syne has no Cyrillic glyphs. Use the matching subsets of our local brand font. */
+@font-face {
+  font-family: "Geist Cyrillic";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/geist/files/geist-cyrillic-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F;
+}
+
+@font-face {
+  font-family: "Geist Cyrillic";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/geist/files/geist-cyrillic-wght-normal.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
 
 @theme inline {
   /* ── project utility tokens ─────────────────────────────────────── */
@@ -22,6 +43,7 @@
   --font-ui: var(--font-ui);
   --font-mono: var(--mono);
   --font-sans: var(--font-ui);
+  --font-cinematic: "Oswald Variable", var(--font);
   --radius-card: var(--card-radius);
 
   /* ── shadcn semantic tokens → mapped onto the project palette ─────
@@ -109,9 +131,9 @@
   --accent-glow: 0 0 28px color-mix(in srgb, var(--accent) 52%, transparent);
   --accent-glow-lg: 0 0 42px color-mix(in srgb, var(--accent) 58%, transparent);
 
-  --font: "Syne", system-ui, -apple-system, sans-serif;
-  --mono:  "Syne", system-ui, -apple-system, sans-serif;
-  --font-ui: "Syne", system-ui, -apple-system, sans-serif;
+  --font: "Syne Variable", "Geist Cyrillic", system-ui, -apple-system, sans-serif;
+  --mono: var(--font);
+  --font-ui: var(--font);
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --z-toast: 60;
 }
