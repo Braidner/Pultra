@@ -372,6 +372,122 @@ async function mockNativeHls(page: Page) {
   }));
 }
 
+async function openVideoFitPlayer(page: Page) {
+  await page.goto("/media/jellyfin/series/series-1?autoplay=1&play=episode-1");
+  await page.locator("video[data-play-attempts]").waitFor();
+}
+
+test("switches video fit and restores it after a reload", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false);
+  await mockNativeHls(page);
+  await openVideoFitPlayer(page);
+
+  const video = page.locator("video");
+  const fit = page.getByRole("button", { name: "Оригинальные пропорции", exact: true });
+  await expect(video).toHaveCSS("object-fit", "cover");
+  await expect(fit).toHaveAttribute("aria-pressed", "false");
+  await expect(fit).toHaveAttribute("title", "Оригинальные пропорции");
+  await fit.click();
+  await expect(video).toHaveCSS("object-fit", "contain");
+  await expect(fit).toHaveAttribute("aria-pressed", "true");
+  await expect(fit).toHaveAttribute("title", "Заполнить экран");
+  expect(await page.evaluate(() => localStorage.getItem("pultra-video-fit"))).toBe("contain");
+
+  await page.reload();
+  await page.locator("video[data-play-attempts]").waitFor();
+  await expect(fit).toHaveAttribute("aria-pressed", "true");
+  await expect(video).toHaveCSS("object-fit", "contain");
+  await fit.press("Space");
+  await expect(video).toHaveCSS("object-fit", "cover");
+  expect(await page.evaluate(() => localStorage.getItem("pultra-video-fit"))).toBe("cover");
+});
+
+test("keeps the video fit control and seek bar usable at phone width", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await mockAuthenticatedMedia(page, false);
+  await mockNativeHls(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "pictureInPictureEnabled", { value: true });
+    HTMLVideoElement.prototype.requestPictureInPicture = async () => {
+      throw new DOMException("Picture-in-picture unavailable in test");
+    };
+  });
+  await openVideoFitPlayer(page);
+
+  const controls = page.locator(".media-player-controls");
+  const fit = controls.getByRole("button", { name: "Оригинальные пропорции" });
+  const mute = controls.getByRole("button", { name: /ключить звук/ });
+  const fullscreen = controls.getByRole("button", { name: "Во весь экран" });
+  await expect(mute).toBeInViewport({ ratio: 1 });
+  await expect(fit).toBeInViewport({ ratio: 1 });
+  await expect(fullscreen).toBeInViewport({ ratio: 1 });
+  await expect(controls.getByRole("button", { name: "Картинка в картинке" })).toBeInViewport({ ratio: 1 });
+  await expect(controls.getByRole("button", { name: /Следующая серия/ })).toBeInViewport({ ratio: 1 });
+  await expect(controls.getByRole("button", { name: /Остановить/ })).toBeInViewport({ ratio: 1 });
+  await expect(fit.locator("xpath=preceding-sibling::*[1]")).toHaveAccessibleName(/ключить звук/);
+  await expect(fit.locator("xpath=following-sibling::*[1]")).toHaveAccessibleName("Во весь экран");
+  expect((await page.getByTestId("player-progress").locator("..").boundingBox())!.width).toBeGreaterThan(100);
+  await fit.click();
+  await expect(page.locator("video")).toHaveCSS("object-fit", "contain");
+});
+
+test.describe("desktop element fullscreen", () => {
+  // Playwright's mobile WebKit context does not expose the element Fullscreen API.
+  test.use({ isMobile: false, hasTouch: false });
+
+  test("preserves video fit and allows toggling it in element fullscreen", async ({ page }) => {
+    await mockAuthenticatedMedia(page, false);
+    await mockNativeHls(page);
+    await openVideoFitPlayer(page);
+
+    const video = page.locator("video");
+    const fit = page.getByRole("button", { name: "Оригинальные пропорции" });
+    const fullscreen = page.getByRole("button", { name: "Во весь экран" });
+    await fit.click();
+    await fullscreen.click();
+    await expect.poll(() => video.evaluate((element) => Boolean(element.closest(":fullscreen")))).toBe(true);
+    await expect(video).toHaveCSS("object-fit", "contain");
+    await fit.click();
+    await expect(video).toHaveCSS("object-fit", "cover");
+    await page.getByRole("button", { name: "Выйти из полноэкранного режима" }).click();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+    await expect(video).toHaveCSS("object-fit", "cover");
+  });
+});
+
+test("keeps video fit usable when fullscreen and preference storage are unavailable", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false);
+  await mockNativeHls(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "fullscreenEnabled", { value: false });
+    const { getItem, setItem } = Storage.prototype;
+    Storage.prototype.getItem = function (key) {
+      if (key === "pultra-video-fit") throw new DOMException("Storage unavailable", "SecurityError");
+      return getItem.call(this, key);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "pultra-video-fit") throw new DOMException("Storage unavailable", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+  });
+  await openVideoFitPlayer(page);
+
+  const video = page.locator("video");
+  const fit = page.getByRole("button", { name: "Оригинальные пропорции" });
+  await expect(video).toHaveCSS("object-fit", "cover");
+  await page.getByRole("button", { name: "Во весь экран" }).click();
+  const exit = page.getByRole("button", { name: "Выйти из полноэкранного режима" });
+  await expect(exit).toBeVisible();
+  await expect.poll(() => video.evaluate((element) => element.clientHeight)).toBe(
+    await page.evaluate(() => window.innerHeight),
+  );
+  await fit.click();
+  await expect(video).toHaveCSS("object-fit", "contain");
+  await exit.click();
+  await expect(page.getByRole("button", { name: "Во весь экран" })).toBeVisible();
+  await expect(video).toHaveCSS("object-fit", "contain");
+});
+
 test("clears loading when native HLS resumes after a seek without another playing event", async ({ page }) => {
   await mockAuthenticatedMedia(page, false);
   await mockNativeHls(page);

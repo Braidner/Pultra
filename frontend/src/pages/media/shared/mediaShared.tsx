@@ -24,8 +24,6 @@ import { MediaRail } from "./mediaRails.tsx";
 type WebKitPresentationMode = "inline" | "fullscreen" | "picture-in-picture";
 type WebKitVideoElement = HTMLVideoElement & {
   webkitPresentationMode?: WebKitPresentationMode;
-  webkitEnterFullscreen?: () => void;
-  webkitExitFullscreen?: () => void;
   webkitSupportsPresentationMode?: (mode: WebKitPresentationMode) => boolean;
   webkitSetPresentationMode?: (mode: WebKitPresentationMode) => void;
 };
@@ -731,24 +729,6 @@ export function useVideoPlayer(
     useWebKitPip();
   };
 
-  const enterNativeFullscreen = () => {
-    const v = videoRef.current;
-    if (!v) return false;
-    try {
-      if (v.webkitSupportsPresentationMode?.("fullscreen") && v.webkitSetPresentationMode) {
-        v.webkitSetPresentationMode("fullscreen");
-        return true;
-      }
-      if (v.webkitEnterFullscreen) {
-        v.webkitEnterFullscreen();
-        return true;
-      }
-    } catch {
-      return false;
-    }
-    return false;
-  };
-
   return {
     videoRef,
     vidPlaying,
@@ -770,7 +750,6 @@ export function useVideoPlayer(
     pipSupported,
     pipActive,
     togglePiP,
-    enterNativeFullscreen,
   };
 }
 

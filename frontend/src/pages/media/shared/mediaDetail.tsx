@@ -29,6 +29,18 @@ export type DetailPlayer = {
 export type QueueItem = { jellyfinId: string; title: string };
 export type DetailHeroButtonVariant = "primary" | "secondary" | "active";
 
+const VIDEO_FIT_KEY = "pultra-video-fit";
+type VideoFit = "cover" | "contain";
+
+function readVideoFit(): VideoFit {
+  try {
+    if (localStorage.getItem(VIDEO_FIT_KEY) === "contain") return "contain";
+  } catch {
+    // Storage can be blocked by the browser.
+  }
+  return "cover";
+}
+
 export function detailHeroButtonClass(variant: DetailHeroButtonVariant): string {
   return cn(
     "group inline-flex items-center justify-center gap-2 rounded-[7px] px-[22px] py-3 font-ui text-body font-bold tracking-2 transition-all duration-300 ease-out",
@@ -312,6 +324,8 @@ export function DetailHero({
   const seekFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trickplayTileUrlsRef = useRef<Record<string, string>>({});
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [videoFit, setVideoFit] = useState<VideoFit>(readVideoFit);
+  const [fullscreenMode, setFullscreenMode] = useState<"element" | "viewport" | null>(null);
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
   const [trickplayTiles, setTrickplayTiles] = useState<TrickplayTile[]>([]);
   const [trickplayPreview, setTrickplayPreview] = useState<TrickplayPreview>(null);
@@ -338,8 +352,8 @@ export function DetailHero({
     pipSupported,
     pipActive,
     togglePiP,
-    enterNativeFullscreen,
   } = useVideoPlayer(player?.url ?? null, player?.nativeUrl, player?.resumePosition);
+  const fullscreenLabel = fullscreenMode ? "Выйти из полноэкранного режима" : "Во весь экран";
   const displayTitle = player?.title ?? title;
   const heroBackdropSrc = backdropSrc ?? (jellyfinId ? jellyfinBackdropUrl(jellyfinId) : undefined);
   const trickplayPreviewImage = trickplayPreview?.url ? trickplayTileUrls[trickplayPreview.url] : null;
@@ -383,6 +397,10 @@ export function DetailHero({
     onClosePlayer();
     setControlsVisible(true);
     setSeekFeedback(null);
+    if (heroRef.current && document.fullscreenElement === heroRef.current) {
+      void document.exitFullscreen().catch(() => {});
+    }
+    setFullscreenMode(null);
   }, [onClosePlayer, player, videoRef, vidDuration, vidTime]);
 
   const flashSeekFeedback = useCallback((label: string) => {
@@ -412,20 +430,38 @@ export function DetailHero({
     playQueueItem(nextItem);
   }, [nextItem, playQueueItem, player, videoRef, vidDuration, vidTime]);
 
-  const toggleFullscreen = () => {
-    if (document.fullscreenElement) {
-      void document.exitFullscreen();
-    } else {
-      const requestFullscreen = heroRef.current?.requestFullscreen;
-      if (!requestFullscreen) {
-        enterNativeFullscreen();
-      } else {
-        void requestFullscreen.call(heroRef.current).catch(() => {
-          enterNativeFullscreen();
-        });
-      }
+  const toggleVideoFit = () => {
+    const nextFit = videoFit === "cover" ? "contain" : "cover";
+    setVideoFit(nextFit);
+    try {
+      localStorage.setItem(VIDEO_FIT_KEY, nextFit);
+    } catch {
+      // Keep the selection for the current player if storage is blocked.
     }
     revealControls();
+  };
+
+  const toggleFullscreen = async () => {
+    revealControls();
+    const hero = heroRef.current;
+    if (!hero) return;
+    if (document.fullscreenElement === hero) {
+      await document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (fullscreenMode === "viewport") {
+      setFullscreenMode(null);
+      return;
+    }
+    if (document.fullscreenEnabled && hero.requestFullscreen) {
+      try {
+        await hero.requestFullscreen();
+        return;
+      } catch {
+        // Keep the custom controls available when element fullscreen is blocked.
+      }
+    }
+    setFullscreenMode("viewport");
   };
 
   const toggleSurfacePlay = useCallback(() => {
@@ -560,6 +596,7 @@ export function DetailHero({
         return;
       }
       if (e.code === "Space" || e.key === " ") {
+        if (target?.closest("button")) return;
         e.preventDefault();
         togglePlay();
         revealControls();
@@ -582,6 +619,18 @@ export function DetailHero({
     document.addEventListener("keydown", h);
     return () => document.removeEventListener("keydown", h);
   }, [flashSeekFeedback, player, revealControls, seekBy, stopPlayer, togglePlay]);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const hero = heroRef.current;
+      setFullscreenMode((mode) => {
+        if (hero && document.fullscreenElement === hero) return "element";
+        return mode === "element" ? null : mode;
+      });
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
 
   useEffect(() => {
     if (!player) {
@@ -613,9 +662,12 @@ export function DetailHero({
   return (
     <div
       ref={heroRef}
-      className="relative h-[56vh] min-h-[460px] overflow-hidden max-mob:h-[50vh] max-mob:min-h-[300px] fullscreen:h-screen fullscreen:min-h-screen fullscreen:w-screen"
+      className={cn(
+        "media-detail-hero relative h-[56vh] min-h-[460px] overflow-hidden max-mob:h-[50vh] max-mob:min-h-[300px]",
+        fullscreenMode === "viewport" && "media-player-viewport",
+      )}
       style={{
-        animation: "detIn 0.38s 0.06s cubic-bezier(.22,.61,.36,1) both",
+        animation: fullscreenMode ? undefined : "detIn 0.38s 0.06s cubic-bezier(.22,.61,.36,1) both",
         cursor: player && vidPlaying && !controlsVisible ? "none" : undefined,
       }}
       onClick={player ? toggleSurfacePlay : undefined}
@@ -637,8 +689,8 @@ export function DetailHero({
         <video
           ref={videoRef}
           playsInline
-          className="absolute inset-0 size-full object-cover"
-          style={{ opacity: player ? 1 : 0, transition: "opacity 1.2s ease" }}
+          className="absolute inset-0 size-full"
+          style={{ objectFit: videoFit, opacity: player ? 1 : 0, transition: "opacity 1.2s ease" }}
           onPlay={() => setVidPlaying(true)}
           onPause={() => {
             setVidPlaying(false);
@@ -840,15 +892,16 @@ export function DetailHero({
 
       {player && (
         <div
-          className="media-player-controls absolute inset-x-0 bottom-0 z-10 px-[52px] pb-5 transition-all duration-500 ease-out max-mob:px-5"
+          className="media-player-controls absolute inset-x-0 bottom-0 z-10 px-[52px] pb-5 transition-all duration-500 ease-out max-mob:px-5 max-sm:px-2"
           onClick={(e) => e.stopPropagation()}
+          onFocus={revealControls}
           style={{
             opacity: controlsVisible ? 1 : 0,
             pointerEvents: controlsVisible ? "auto" : "none",
             transform: controlsVisible ? "translateY(0)" : "translateY(calc(100% + 24px))",
           }}
         >
-          <div className="flex items-center gap-3 rounded-[14px] border border-white/10 bg-black/35 px-3 py-2 text-white shadow-[0_18px_70px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+          <div className="flex items-center gap-3 rounded-[14px] border border-white/10 bg-black/35 px-3 py-2 text-white shadow-[0_18px_70px_rgba(0,0,0,0.45)] backdrop-blur-xl max-sm:flex-wrap max-sm:gap-1 max-sm:px-2">
             {previousItem && onPlayQueueItem && (
               <button
                 className="grid size-9 flex-none place-items-center rounded-full border border-white/15 bg-white/10 text-white/70 transition-all hover:bg-white/20 hover:text-white"
@@ -892,12 +945,12 @@ export function DetailHero({
                 </svg>
               </button>
             )}
-            <span className="w-[84px] flex-none font-mono text-2xs tabular-nums text-white/60">
+            <span className="w-[84px] flex-none font-mono text-2xs tabular-nums text-white/60 max-sm:order-first">
               {fmtPlayerTime(vidTime)}
               {vidDuration > 0 ? ` / ${fmtPlayerTime(vidDuration)}` : ""}
             </span>
             <div
-              className="relative flex h-8 flex-1 cursor-pointer items-center"
+              className="relative flex h-8 flex-1 cursor-pointer items-center max-sm:order-first max-sm:h-6 max-sm:flex-[1_1_calc(100%_-_88px)]"
               onClick={(e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 seekTo((e.clientX - r.left) / r.width);
@@ -957,11 +1010,29 @@ export function DetailHero({
             </div>
             {nextItem && (
               <span
-                className="hidden max-w-[220px] flex-none truncate font-ui text-pill font-bold text-white/45 min-[760px]:block"
+                className="hidden max-w-[220px] flex-none truncate font-ui text-pill font-bold text-white/45 min-[900px]:block"
                 title={`Далее: ${nextItem.title}`}
               >
                 Далее: {nextItem.title}
               </span>
+            )}
+            {pipSupported && (
+              <button
+                className={cn(
+                  "grid size-9 flex-none place-items-center rounded-full border border-white/15 bg-white/10 text-white/70 transition-all hover:bg-white/20 hover:text-white",
+                  pipActive && "border-accent/70 bg-accent/20 text-white",
+                )}
+                onClick={() => {
+                  togglePiP();
+                  revealControls();
+                }}
+                title={pipActive ? "Закрыть PiP" : "Картинка в картинке"}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <rect x="12" y="12" width="6" height="4" rx="1" />
+                </svg>
+              </button>
             )}
             <button
               className="grid size-9 flex-none place-items-center rounded-full border border-white/15 bg-white/10 text-white/70 transition-all hover:bg-white/20 hover:text-white"
@@ -985,28 +1056,25 @@ export function DetailHero({
                 </svg>
               )}
             </button>
-            {pipSupported && (
-              <button
-                className={cn(
-                  "grid size-9 flex-none place-items-center rounded-full border border-white/15 bg-white/10 text-white/70 transition-all hover:bg-white/20 hover:text-white",
-                  pipActive && "border-accent/70 bg-accent/20 text-white",
-                )}
-                onClick={() => {
-                  togglePiP();
-                  revealControls();
-                }}
-                title={pipActive ? "Закрыть PiP" : "Картинка в картинке"}
-              >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="5" width="18" height="14" rx="2" />
-                  <rect x="12" y="12" width="6" height="4" rx="1" />
-                </svg>
-              </button>
-            )}
+            <button
+              type="button"
+              className="grid size-9 flex-none place-items-center rounded-full border border-white/15 bg-white/10 text-white/70 transition-all hover:bg-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white aria-pressed:border-accent/70 aria-pressed:bg-accent/20 aria-pressed:text-white"
+              onClick={toggleVideoFit}
+              aria-label="Оригинальные пропорции"
+              aria-pressed={videoFit === "contain"}
+              title={videoFit === "contain" ? "Заполнить экран" : "Оригинальные пропорции"}
+            >
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                {videoFit === "contain"
+                  ? <rect x="6" y="8" width="12" height="8" rx="1" />
+                  : <path d="m9 11-3-3m0 0h4M6 8v4m9 1 3 3m0 0h-4m4 0v-4" />}
+              </svg>
+            </button>
             <button
               className="grid size-9 flex-none place-items-center rounded-full border border-white/15 bg-white/10 text-white/70 transition-all hover:bg-white/20 hover:text-white"
               onClick={toggleFullscreen}
-              title="Во весь экран"
+              title={fullscreenLabel}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M8 3H5a2 2 0 0 0-2 2v3" />
