@@ -55,6 +55,10 @@ function cfg() {
   return config.media.tmdb;
 }
 
+export class TmdbHttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 async function tmdbGet(path: string, params: Record<string, string> = {}): Promise<any> {
   const c = cfg();
   if (!c.configured) throw new Error("TMDB не настроен");
@@ -75,7 +79,7 @@ async function tmdbGet(path: string, params: Record<string, string> = {}): Promi
     } catch {
       body = "";
     }
-    throw new Error(`TMDB ${path} ${res.status}${body ? `: ${body}` : ""}`);
+    throw new TmdbHttpError(res.status, `TMDB ${path} ${res.status}${body ? `: ${body}` : ""}`);
   }
   try {
     return await res.json();
@@ -360,4 +364,89 @@ export async function tmdbHero(): Promise<TmdbItem | null> {
   const pool = withArt.length ? withArt : trending.filter((t) => t.backdrop);
   if (!pool.length) return null;
   return pool[Math.floor(Math.random() * Math.min(pool.length, 10))];
+}
+
+interface CastCredit {
+  id: number;
+  name?: string;
+  original_name?: string;
+  profile_path?: string;
+  order?: number;
+  character?: string;
+  roles?: { character?: string }[];
+}
+
+interface CastMember {
+  id: number;
+  name: string;
+  profile: string | null;
+  character: string | null;
+}
+
+const nonempty = (value: unknown): string | null => typeof value === "string" ? value.trim() || null : null;
+
+export async function tmdbTitleCast(kind: "movie" | "series", id: number, idType: "tmdb" | "tvdb") {
+  const tmdbId = idType === "tvdb" ? await tmdbFindByTvdb(id) : id;
+  if (!tmdbId) return null;
+  const data = await tmdbGet(kind === "movie" ? `/movie/${tmdbId}/credits` : `/tv/${tmdbId}/aggregate_credits`);
+  if (!Array.isArray(data?.cast)) throw new Error("TMDB returned invalid cast data");
+
+  const credits: CastCredit[] = data.cast.filter((c: CastCredit) => c && Number.isSafeInteger(c.id) && c.id > 0);
+  credits.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+  const people = new Map<number, { person: CastMember; roles: Set<string> }>();
+  for (const credit of credits) {
+    const name = nonempty(credit.name) ?? nonempty(credit.original_name);
+    if (!name) continue;
+    const existing = people.get(credit.id) ?? {
+      person: { id: credit.id, name, profile: imgOf(nonempty(credit.profile_path)), character: null },
+      roles: new Set<string>(),
+    };
+    const roles = Array.isArray(credit.roles) ? credit.roles.map(role => role?.character) : [];
+    for (const role of [credit.character, ...roles]) {
+      const character = nonempty(role);
+      if (character) existing.roles.add(character);
+    }
+    people.set(credit.id, existing);
+  }
+  return Array.from(people.values(), ({ person, roles }) => ({
+    ...person, character: [...roles].join(" / ") || null,
+  }));
+}
+
+type FilmCredit = Pick<TmdbItem, "kind" | "tmdbId" | "title" | "year" | "overview" | "poster" | "backdrop" | "rating">
+  & { character: string | null };
+
+export async function tmdbPerson(id: number) {
+  const data = await tmdbGet(`/person/${id}`, { append_to_response: "combined_credits,translations" });
+  const name = nonempty(data?.name);
+  if (!name || data.id !== id || !Array.isArray(data.combined_credits?.cast)) {
+    throw new Error("TMDB returned invalid person data");
+  }
+  const works = new Map<string, { film: FilmCredit; roles: Set<string> }>();
+  for (const raw of data.combined_credits.cast) {
+    if (!raw || raw.adult === true || !Number.isSafeInteger(raw.id) || raw.id <= 0) continue;
+    const mapped = mapItem(raw);
+    if (!mapped || mapped.title === "—") continue;
+    const { kind, tmdbId, title, year, overview, poster, backdrop, rating } = mapped;
+    const key = `${kind}:${tmdbId}`;
+    const existing = works.get(key) ?? {
+      film: { kind, tmdbId, title, year, overview, poster, backdrop, rating, character: null },
+      roles: new Set<string>(),
+    };
+    const character = nonempty(raw.character);
+    if (character) existing.roles.add(character);
+    works.set(key, existing);
+  }
+  const filmography = Array.from(works.values(), ({ film, roles }) => ({
+    ...film, character: [...roles].join(" / ") || null,
+  })).sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.title.localeCompare(b.title, "ru"));
+  const translations = Array.isArray(data.translations?.translations) ? data.translations.translations : [];
+  const english = translations.find((t: { iso_639_1?: string; data?: { biography?: string } } | null) =>
+    t?.iso_639_1 === "en" && nonempty(t.data?.biography));
+  return {
+    id, name, profile: imgOf(nonempty(data.profile_path)),
+    biography: nonempty(data.biography) ?? nonempty(english?.data?.biography),
+    birthday: nonempty(data.birthday), deathday: nonempty(data.deathday), placeOfBirth: nonempty(data.place_of_birth),
+    filmography,
+  };
 }

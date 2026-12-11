@@ -1,3 +1,4 @@
+import { MediaCast } from "./MediaPeople.tsx";
 // Детальная страница сериала (/media/series/:id) — TMDB/Jellyfin detail: шапка,
 // сезоны/эпизоды, встроенный плеер, поиск релизов и rail привязанных раздач.
 
@@ -648,6 +649,7 @@ export function MediaSeriesPage({
         </div>
       )}
 
+      <MediaCast kind="series" id={det.tmdbId ?? det.tvdbId} idType={det.tmdbId ? "tmdb" : "tvdb"} />
       {titleTorrents.length > 0 && (
         <MediaRail title="Скачанные раздачи" countLabel={String(titleTorrents.length)} className="mb-10 mt-6">
           {titleTorrents.map((it) => (

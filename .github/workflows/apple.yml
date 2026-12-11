@@ -57,3 +57,22 @@ jobs:
           path: ${{ runner.temp }}/${{ matrix.scheme }}-unsigned.zip
           retention-days: 7
           if-no-files-found: error
+
+  cinema:
+    name: iPhone playback
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test inline playback and fullscreen rotation
+        run: |
+          PULTRA_TEST_RESULTS="$RUNNER_TEMP/cinema.xcresult" apple/test-support/test-cinema.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: cinema-test-result
+          path: ${{ runner.temp }}/cinema.xcresult
+          retention-days: 3
+          if-no-files-found: ignore

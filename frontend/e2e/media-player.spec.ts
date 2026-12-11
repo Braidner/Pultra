@@ -585,3 +585,27 @@ test("removes the cinematic vignette while video is playing", async ({ page }) =
   await video.evaluate((element) => element.dispatchEvent(new Event("pause")));
   await expect(vignette).toHaveAttribute("style", /opacity: 1/);
 });
+
+
+test("cast opens the actor and links back into the media catalog", async ({ page }) => {
+  await mockAuthenticatedMedia(page, false);
+  await page.route("**/api/media/cast/series/101?*", route => route.fulfill({ json: {
+    configured: true, cast: [{ id: 81, name: "Вера Орлова", character: "Капитан", profile: null }],
+  } }));
+  await page.route("**/api/media/person/81", route => route.fulfill({ json: {
+    id: 81, name: "Вера Орлова", profile: null, biography: "Биография актрисы.",
+    birthday: "1975-12-20", deathday: null, placeOfBirth: "Москва",
+    filmography: [{ kind: "series", tmdbId: 101, title: "Тестовый сериал", year: 2026, character: "Капитан", poster: null }],
+  } }));
+  await page.goto("/media/series/101");
+  await page.getByRole("link", { name: "Вера Орлова Капитан" }).click();
+  await expect(page).toHaveURL(/\/media\/person\/81$/);
+  await expect(page.getByRole("heading", { name: "Вера Орлова" })).toBeVisible();
+  await expect(page.getByText("Биография актрисы.")).toBeVisible();
+  await page.getByRole("link", { name: /Тестовый сериал.*Капитан/ }).click();
+  await expect(page).toHaveURL(/\/media\/series\/101$/);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Вера Орлова" })).toBeVisible();
+  await page.getByRole("button", { name: "Назад", exact: true }).click();
+  await expect(page).toHaveURL(/\/media\/series\/101$/);
+});

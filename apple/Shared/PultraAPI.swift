@@ -12,17 +12,26 @@ struct LibraryTitle: Decodable, Identifiable, Hashable {
     let type: LibraryTitleKind
     let year: Int?
     let played: Bool
+    let rating: Double?
+    let childCount: Int?
+    let tmdbId: Int?
+    let tvdbId: Int?
     let genres: [String]?
     let animationKind: String?
     let addedAt: String?
 
     init(id: String, name: String, type: LibraryTitleKind, year: Int?, played: Bool,
-         genres: [String]? = nil, animationKind: String? = nil, addedAt: String? = nil) {
+         genres: [String]? = nil, animationKind: String? = nil, addedAt: String? = nil,
+         rating: Double? = nil, childCount: Int? = nil, tmdbId: Int? = nil, tvdbId: Int? = nil) {
         self.id = id
         self.name = name
         self.type = type
         self.year = year
         self.played = played
+        self.rating = rating
+        self.childCount = childCount
+        self.tmdbId = tmdbId
+        self.tvdbId = tvdbId
         self.genres = genres
         self.animationKind = animationKind
         self.addedAt = addedAt
@@ -113,7 +122,7 @@ struct PultraAPI: Equatable {
         struct Login: Encodable { let username: String; let password: String }
         struct Reply: Decodable { let token: String }
         let body = try JSONEncoder().encode(Login(username: username, password: password))
-        let (data, _) = try await request("api/auth/login", body: body, authenticated: false)
+        let (data, _) = try await request("api/auth/login", method: "POST", body: body, authenticated: false)
         let reply = try decode(Reply.self, data: data)
         guard !reply.token.isEmpty else { throw PultraAPIError.malformedResponse }
         return reply.token
@@ -190,11 +199,11 @@ struct PultraAPI: Equatable {
                               positionSeconds: position.isFinite ? max(0, position) : 0,
                               durationSeconds: duration.isFinite ? max(0, duration) : 0, isPaused: paused)
         let body = try JSONEncoder().encode(eventBody)
-        _ = try await request("api/media/playback/\(event.rawValue)", body: body)
+        _ = try await request("api/media/playback/\(event.rawValue)", method: "POST", body: body)
     }
 
     func revokePlaybackSession() async throws {
-        _ = try await request("api/media/playback/logout", body: Data("{}".utf8))
+        _ = try await request("api/media/playback/logout", method: "POST", body: Data("{}".utf8))
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
@@ -203,8 +212,12 @@ struct PultraAPI: Equatable {
     }
 
     func post<T: Decodable>(_ path: String, body: Data = Data("{}".utf8)) async throws -> T {
-        let (data, _) = try await request(path, body: body)
+        let (data, _) = try await request(path, method: "POST", body: body)
         return try decode(T.self, data: data)
+    }
+
+    func delete(_ path: String) async throws {
+        _ = try await request(path, method: "DELETE")
     }
 
     func requestData(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
@@ -212,7 +225,7 @@ struct PultraAPI: Equatable {
         return data
     }
 
-    private func request(_ path: String, body: Data? = nil, authenticated: Bool = true,
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true,
                          nativeHLS: Bool = false, query: [URLQueryItem] = []) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("api/"), !path.split(separator: "/").contains("..") else {
             throw PultraAPIError.malformedResponse
@@ -220,6 +233,7 @@ struct PultraAPI: Equatable {
         let base = server.url.appendingPathComponent(path)
         let url = query.isEmpty ? base : base.appending(queryItems: query)
         var req = URLRequest(url: url)
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if nativeHLS {
             req.setValue("1", forHTTPHeaderField: "X-Pultra-Native-HLS")
@@ -229,7 +243,6 @@ struct PultraAPI: Equatable {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let body {
-            req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = body
         }

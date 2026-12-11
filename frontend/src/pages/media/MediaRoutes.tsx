@@ -3,6 +3,7 @@ import { Routes, Route, useLocation, useNavigate, matchPath } from "react-router
 import { MediaPage } from "./MediaPage.tsx";
 import { MediaSeriesPage } from "./MediaSeriesPage.tsx";
 import { MediaMoviePage } from "./MediaMoviePage.tsx";
+import { MediaPersonPage } from "./MediaPeople.tsx";
 import { MediaGenrePage } from "./MediaGenrePage.tsx";
 import { getMedia, type MediaData } from "../../lib/api.ts";
 
@@ -26,7 +27,8 @@ const tabForPath = (pathname: string): MediaTab | null => {
 
 const isDetailPath = (pathname: string) =>
   Boolean(
-    matchPath("/media/movie/:id", pathname) ||
+    matchPath("/media/person/:id", pathname) ||
+      matchPath("/media/movie/:id", pathname) ||
       matchPath("/media/series/:id", pathname) ||
       matchPath("/media/jellyfin/movie/:id", pathname) ||
       matchPath("/media/jellyfin/series/:id", pathname) ||
@@ -87,6 +89,10 @@ export function MediaRoutes({ allowSystem = true }: { allowSystem?: boolean }) {
     const wasList = Boolean(tabForPath(previousPath));
     const isList = Boolean(currentTab);
 
+    if (wasDetail && showingDetail && previousPath !== location.pathname) {
+      window.scrollTo({ top: 0, left: 0 });
+    }
+
     if (wasList && showingDetail) {
       const entryScrollY =
         typeof location.state === "object" &&
@@ -141,6 +147,7 @@ export function MediaRoutes({ allowSystem = true }: { allowSystem?: boolean }) {
 
       {showingDetail && (
         <Routes>
+          <Route path="/person/:id" element={<MediaPersonPage />} />
           <Route
             path="/series/:id"
             element={

@@ -12,23 +12,75 @@ struct MobileSeasonRoute: Hashable {
     let season: MediaSeason
 }
 
+struct MobilePlayRoute: Hashable {
+    let title: LibraryTitle
+    var selection: MobileVideoSelection?
+}
+
+extension View {
+    func mobileLibraryDetails(api: PultraAPI) -> some View {
+        navigationDestination(for: LibraryTitle.self) { title in
+            MobileMediaDetail(api: api, title: title)
+        }
+        .navigationDestination(for: MobilePlayRoute.self) { route in
+            MobileMediaDetail(api: api, title: route.title, autoplay: true, selection: route.selection)
+        }
+        .navigationDestination(for: MobileSeasonRoute.self) { route in
+            MobileSeasonView(api: api, route: route)
+        }
+        .navigationDestination(for: OfflineRoute.self) { route in
+            switch route {
+            case .downloads: MobileDownloadsView()
+            case let .play(video): MobileOfflinePlaybackScreen(video: video)
+            }
+        }
+    }
+}
+
+@MainActor
+final class MobileLibraryState: ObservableObject {
+    @Published private(set) var library: MobileLibraryIndex?
+    @Published private(set) var resumes: [MobileResumeItem] = []
+    @Published private(set) var failure: String?
+    private(set) var loadedRevision = -1
+    private var request = UUID()
+
+    func refresh(api: PultraAPI, revision: Int) async {
+        let id = UUID()
+        request = id
+        async let continued = api.continueWatching()
+        do {
+            let catalog = try await MobileLibraryIndex.load(using: api)
+            guard !Task.isCancelled, request == id else { return }
+            library = catalog
+            failure = nil
+        } catch {
+            guard !Task.isCancelled, request == id else { return }
+            failure = error.localizedDescription
+        }
+        if let recent = try? await continued, !Task.isCancelled, request == id {
+            resumes = recent
+            loadedRevision = revision
+        }
+    }
+}
+
 struct NativeMediaView: View {
     let api: PultraAPI
 
-    @State private var library: MobileLibraryIndex?
-    @State private var resumes: [MobileResumeItem] = []
-    @State private var failure: String?
-    @State private var request = UUID()
+    @EnvironmentObject private var catalogue: MobileLibraryState
     @EnvironmentObject private var video: MobileMediaPlayback
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var loadedRevision = -1
 
     var body: some View {
         GeometryReader { geometry in
             ScrollView {
-                if let library {
+                if catalogue.library == nil {
+                    OfflineLibraryLink().padding(.horizontal, 18).padding(.top, 14)
+                }
+                if let library = catalogue.library {
                     cinema(library: library, width: geometry.size.width)
-                } else if let failure {
+                } else if let failure = catalogue.failure {
                     ContentUnavailableView {
                         Label("Медиатека недоступна", systemImage: "film")
                     } description: {
@@ -43,29 +95,21 @@ struct NativeMediaView: View {
             .refreshable { await refresh() }
             .background(MobileTheme.canvas)
         }
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { MobileBrand(section: "Медиа") }
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: MediaCatalogueRoute.search) {
                     Label("Поиск по медиатеке", systemImage: "magnifyingglass")
                 }
-                .disabled(library == nil)
+                .disabled(catalogue.library == nil)
             }
-            ToolbarItem(placement: .topBarTrailing) { MobileAccountButton() }
-        }
-        .navigationDestination(for: LibraryTitle.self) { title in
-            MobileMediaDetail(api: api, title: title, resumes: resumes,
-                              progressRevision: video.revision, play: { video.item = $0 })
         }
         .navigationDestination(for: MediaCatalogueRoute.self) { route in
-            if let library {
+            if let library = catalogue.library {
                 switch route {
                 case .library, .search:
                     MediaLibraryCatalogue(api: api, titles: library.all, showSearchOnOpen: route == .search)
                 case .continueWatching:
-                    MediaContinueCatalogue(api: api, items: resumes, play: { video.item = $0 })
+                    MediaContinueCatalogue(api: api, library: library, items: catalogue.resumes)
                 case let .section(section):
                     MediaLibraryCatalogue(api: api, titles: library.sections[section] ?? [], heading: section.heading,
                                           emptyDescription: emptyDescription(for: section, library: library))
@@ -76,44 +120,45 @@ struct NativeMediaView: View {
                 }
             }
         }
-        .navigationDestination(for: MobileSeasonRoute.self) { route in
-            MobileSeasonView(api: api, route: route, resumes: resumes, revision: video.revision)
-        }
         .task(id: video.revision) {
-            if loadedRevision != video.revision || library == nil { await refresh() }
+            if catalogue.loadedRevision != video.revision || catalogue.library == nil { await refresh() }
         }
     }
 
     @ViewBuilder
     private func cinema(library: MobileLibraryIndex, width: CGFloat) -> some View {
+        let resumes = catalogue.resumes
         let spotlight = MediaSpotlight(library: library, resume: resumes.first)
-        let remaining = resumes.filter { $0.id != spotlight?.resume?.id }
         LazyVStack(alignment: .leading, spacing: 24) {
             if let spotlight {
-                MediaFeature(api: api, item: spotlight, width: width, play: { video.item = $0 })
+                MediaFeature(api: api, item: spotlight, width: width)
             }
-            catalogueShortcuts(library, width: width)
+            VStack(spacing: 8) {
+                OfflineLibraryLink().padding(.horizontal, 18)
+                catalogueShortcuts(library, width: width)
+            }
             if library.all.isEmpty {
                 ContentUnavailableView("Медиатека пуста", systemImage: "film",
                     description: Text("Здесь появятся фильмы и сериалы из Jellyfin."))
             }
-            if !remaining.isEmpty {
+            if !resumes.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     sectionHeading("Продолжить просмотр", count: resumes.count, route: .continueWatching)
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 12) {
-                            ForEach(remaining) { item in
-                                Button {
-                                    video.item = .init(id: item.id, title: item.title, start: item.positionSeconds ?? 0)
-                                } label: {
+                            ForEach(resumes) { item in
+                                NavigationLink(value: MobilePlayRoute(title: item.parent(in: library), selection: item.selection)) {
                                     VStack(alignment: .leading, spacing: 7) {
                                         MediaArtwork(url: api.backdropURL(itemID: item.seriesId ?? item.id),
                                                      fallback: api.posterURL(itemID: item.seriesId ?? item.id),
                                                      symbol: "film", ratio: 16 / 9)
+                                            .overlay { MediaPosterShade() }
                                             .overlay(alignment: .bottom) { MediaProgress(percent: item.positionPct) }
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
                                         Text(item.title).font(.subheadline.weight(.semibold))
                                             .lineLimit(2).multilineTextAlignment(.leading)
+                                        Text("Просмотрено \(item.positionPct)%")
+                                            .font(.caption2.monospaced()).foregroundStyle(.secondary)
                                     }.frame(width: min(width * 0.58, 270), alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
@@ -130,7 +175,7 @@ struct NativeMediaView: View {
                 }
             }
             if !library.genres.isEmpty { genreShelf(library) }
-            if let failure {
+            if let failure = catalogue.failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
             }
         }.padding(.bottom, 20)
@@ -187,12 +232,7 @@ struct NativeMediaView: View {
 
     private func sectionHeading(_ name: String, count: Int, route: MediaCatalogueRoute) -> some View {
         NavigationLink(value: route) {
-            HStack(spacing: 8) {
-                Text(name).font(.title3.bold()).foregroundStyle(.primary)
-                Spacer()
-                Text(count.formatted()).font(.subheadline.monospacedDigit())
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-            }
+            MediaShelfHeading(title: name, count: count)
             .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -218,27 +258,14 @@ struct NativeMediaView: View {
     }
 
     private func refresh() async {
-        let id = UUID()
-        request = id
-        async let continued = api.continueWatching()
-        do {
-            let catalog = try await MobileLibraryIndex.load(using: api)
-            guard !Task.isCancelled, request == id else { return }
-            library = catalog
-            loadedRevision = video.revision
-            failure = nil
-        } catch {
-            guard !Task.isCancelled, request == id else { return }
-            failure = error.localizedDescription
-        }
-        if let recent = try? await continued, !Task.isCancelled, request == id { resumes = recent }
+        await catalogue.refresh(api: api, revision: video.revision)
     }
 }
 
 private struct MediaSpotlight {
     let title: String
     let artworkID: String
-    let detail: LibraryTitle?
+    let detail: LibraryTitle
     let resume: MobileResumeItem?
 
     init?(library: MobileLibraryIndex, resume: MobileResumeItem?) {
@@ -247,7 +274,7 @@ private struct MediaSpotlight {
             title = resume.title
             let coverID = resume.seriesId ?? resume.id
             artworkID = coverID
-            detail = library.byID[coverID]
+            detail = resume.parent(in: library)
         } else if let selected = library.featuredTitle {
             title = selected.name
             artworkID = selected.id
@@ -260,7 +287,6 @@ private struct MediaFeature: View {
     let api: PultraAPI
     let item: MediaSpotlight
     let width: CGFloat
-    let play: (MobileVideoSelection) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var height: CGFloat {
@@ -276,19 +302,18 @@ private struct MediaFeature: View {
                              symbol: "film", ratio: width / height)
             }
             .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0.1),
-                                       .init(color: .black.opacity(0.22), location: 0.48),
-                                       .init(color: .black.opacity(0.92), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
+                MediaHeroVignette(width: width)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(item.title.uppercased())
+                    MediaHeroEyebrow(text: item.resume == nil ? "В библиотеке" : "Продолжить просмотр")
+                    Text(item.title)
                         .font(MobileTheme.display(width < 520 ? 45 : 66))
                         .kerning(-1.5).lineSpacing(-4).lineLimit(typeSize.isAccessibilitySize ? 4 : 3)
                         .minimumScaleFactor(0.72).accessibilityAddTraits(.isHeader)
-                    if let detail = item.detail {
-                        Text(detail.subtitle).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.88))
+                    HStack(spacing: 10) {
+                        Text(item.detail.subtitle).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.82))
+                        if let rating = item.detail.rating, rating > 0 { MediaRatingBadge(rating: rating) }
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) { actions }
@@ -296,6 +321,7 @@ private struct MediaFeature: View {
                     }
                 }
                 .foregroundStyle(.white)
+                .frame(maxWidth: max(1, min(width - 36, 650)), alignment: .leading)
                 .padding(.horizontal, width < 520 ? 18 : 32).padding(.bottom, 26)
             }
             .overlay(alignment: .bottom) {
@@ -306,20 +332,15 @@ private struct MediaFeature: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if let resume = item.resume {
-            Button {
-                play(.init(id: resume.id, title: resume.title, start: resume.positionSeconds ?? 0))
-            } label: { Label("Продолжить", systemImage: "play.fill") }
-                .modifier(MediaPlayStyle())
-        } else if let title = item.detail, title.type == .movie {
-            Button { play(.init(id: title.id, title: title.name, start: 0)) } label: {
-                Label("Смотреть", systemImage: "play.fill")
-            }.modifier(MediaPlayStyle())
+        NavigationLink(value: MobilePlayRoute(title: item.detail, selection: item.resume?.selection)) {
+            Label(item.resume == nil ? "Смотреть" : "Продолжить", systemImage: "play.fill")
         }
-        if let title = item.detail {
-            NavigationLink(value: title) { Label(title.type == .series ? "О сериале" : "О фильме", systemImage: "info.circle") }
-                .modifier(MediaDetailActionStyle())
+        .modifier(MediaPlayStyle())
+        .accessibilityIdentifier("media.feature.play")
+        NavigationLink(value: item.detail) {
+            Label(item.detail.type == .series ? "О сериале" : "О фильме", systemImage: "info.circle")
         }
+        .modifier(MediaDetailActionStyle())
     }
 }
 
@@ -368,23 +389,134 @@ struct MediaProgress: View {
     }
 }
 
+struct MediaShelfHeading: View {
+    let title: String
+    var count: Int?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title.uppercased()).font(MobileTheme.display(21, relativeTo: .headline))
+                .tracking(0.65).multilineTextAlignment(.leading)
+            Rectangle().fill(.white.opacity(0.12)).frame(minWidth: 12, maxWidth: .infinity, maxHeight: 1)
+            if let count {
+                Text(count.formatted()).font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct MediaHeroEyebrow: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(MobileTheme.accent).frame(width: 6, height: 6)
+            Text(text.uppercased()).font(.caption2.weight(.heavy)).tracking(1.7)
+                .foregroundStyle(.white.opacity(0.8))
+        }
+    }
+}
+
+struct MediaHeroVignette: View {
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            if width > 560 {
+                LinearGradient(stops: [
+                    .init(color: MobileTheme.canvas.opacity(0.9), location: 0),
+                    .init(color: MobileTheme.canvas.opacity(0.52), location: 0.42),
+                    .init(color: .clear, location: 0.76)
+                ], startPoint: .leading, endPoint: .trailing)
+            }
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.08),
+                .init(color: .black.opacity(0.18), location: 0.44),
+                .init(color: Color(red: 0.065, green: 0.034, blue: 0.038).opacity(0.85), location: 0.87),
+                .init(color: MobileTheme.canvas, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct MediaRatingBadge: View {
+    let rating: Double
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "star.fill").foregroundStyle(Color(red: 1, green: 0.81, blue: 0.37))
+            Text(rating.formatted(.number.precision(.fractionLength(1))))
+        }
+        .font(.caption2.monospacedDigit().weight(.bold)).foregroundStyle(.white)
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(.black.opacity(0.73), in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Рейтинг \(rating.formatted(.number.precision(.fractionLength(1)))) из десяти")
+    }
+}
+
+private struct MediaPosterShade: View {
+    var body: some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0.5),
+                               .init(color: .black.opacity(0.56), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct MediaPosterCard<Art: View>: View {
+    let title: String
+    let subtitle: String
+    let rating: Double?
+    var seasonCount: Int?
+    var played = false
+    @ViewBuilder let art: () -> Art
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            art()
+                .overlay { MediaPosterShade() }
+                .overlay(alignment: .topTrailing) {
+                    if let seasonCount, seasonCount > 0 {
+                        Text("\(seasonCount) сез.")
+                            .font(.caption2.monospacedDigit().weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(.black.opacity(0.7), in: Capsule()).padding(7)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let rating, rating > 0 { MediaRatingBadge(rating: rating).padding(7) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if played {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .black.opacity(0.7))
+                            .padding(7).accessibilityLabel("Просмотрено")
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12), lineWidth: 0.7) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                Text(subtitle).font(.caption2.monospaced()).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct MediaPoster: View {
     let api: PultraAPI
     let title: LibraryTitle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        MediaPosterCard(title: title.name, subtitle: title.subtitle, rating: title.rating,
+                        seasonCount: title.type == .series ? title.childCount : nil, played: title.played) {
             MediaArtwork(url: api.posterURL(itemID: title.id), symbol: title.type == .series ? "tv" : "film", ratio: 2 / 3)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .bottomTrailing) {
-                    if title.played {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.white, .black.opacity(0.7)).padding(6).accessibilityLabel("Просмотрено")
-                    }
-                }
-            Text(title.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-            Text(title.subtitle).font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
     }
 }
 
@@ -475,8 +607,8 @@ private struct MediaLibraryCatalogue: View {
 
 private struct MediaContinueCatalogue: View {
     let api: PultraAPI
+    let library: MobileLibraryIndex
     let items: [MobileResumeItem]
-    let play: (MobileVideoSelection) -> Void
     @State private var query = ""
 
     private var visible: [MobileResumeItem] {
@@ -486,9 +618,7 @@ private struct MediaContinueCatalogue: View {
 
     var body: some View {
         List(visible) { item in
-            Button {
-                play(.init(id: item.id, title: item.title, start: item.positionSeconds ?? 0))
-            } label: {
+            NavigationLink(value: MobilePlayRoute(title: item.parent(in: library), selection: item.selection)) {
                 HStack(spacing: 12) {
                     MediaArtwork(url: api.posterURL(itemID: item.seriesId ?? item.id), symbol: "film", ratio: 2 / 3)
                         .frame(width: 48).clipShape(RoundedRectangle(cornerRadius: 5))
@@ -497,7 +627,6 @@ private struct MediaContinueCatalogue: View {
                         MediaProgress(percent: item.positionPct)
                     }
                     Spacer(minLength: 8)
-                    Image(systemName: "play.circle").accessibilityHidden(true)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
