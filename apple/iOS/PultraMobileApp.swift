@@ -1,157 +1,250 @@
 import SwiftUI
-import WebKit
 
 @main
 struct PultraMobileApp: App {
+    @StateObject private var session = PultraSession()
+
     var body: some Scene {
-        WindowGroup { MobileRoot() }
+        WindowGroup {
+            MobileRoot()
+                .environmentObject(session)
+                .tint(MobileTheme.accent)
+                .preferredColorScheme(.dark)
+        }
     }
 }
 
 private struct MobileRoot: View {
-    @AppStorage("pultra.server") private var savedAddress = ""
+    @EnvironmentObject private var session: PultraSession
+    @AppStorage("pultra.nativeLoginInitialized") private var initialized = false
+    @State private var checkingPreviousLogin = true
 
     var body: some View {
-        if let server = try? ServerAddress(savedAddress) {
-            Dashboard(server: server) { savedAddress = $0.url.absoluteString }
-                .id(server.url)
-        } else {
-            ServerForm(initialAddress: savedAddress) { savedAddress = $0.url.absoluteString }
+        Group {
+            if let api = session.api {
+                MobileHome(api: api)
+            } else if checkingPreviousLogin && !initialized && !session.lastOrigin.isEmpty {
+                ProgressView("Открываем Pultra…")
+            } else {
+                MobileLogin()
+            }
+        }
+        .task {
+            defer { checkingPreviousLogin = false }
+            if session.api == nil, !initialized, let origin = try? ServerAddress(session.lastOrigin) {
+                initialized = await LegacyWebLogin(server: origin).restore(into: session)
+            }
+            if session.api != nil { initialized = true }
+        }
+        .onChange(of: session.api) { _, client in
+            if client != nil { initialized = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pultraLoginExpired)) { event in
+            guard let api = event.object as? PultraAPI, api == session.api else { return }
+            session.signOut(message: "Сеанс истёк. Войдите ещё раз.")
         }
     }
 }
 
-private struct ServerForm: View {
-    @State private var address: String
-    @State private var problem: String?
-    var cancel: (() -> Void)?
-    let connect: (ServerAddress) -> Void
+enum MobileTab: Hashable { case media, music }
+enum MobileUtilityRoute: Hashable { case account, player }
 
-    init(initialAddress: String, cancel: (() -> Void)? = nil, connect: @escaping (ServerAddress) -> Void) {
-        _address = State(initialValue: initialAddress)
-        self.cancel = cancel
-        self.connect = connect
+@MainActor
+final class MobileNavigation: ObservableObject {
+    @Published var tab: MobileTab = .media
+    @Published var mediaPath = NavigationPath() { didSet { didNavigate(.media, depth: mediaPath.count) } }
+    @Published var musicPath = NavigationPath() { didSet { didNavigate(.music, depth: musicPath.count) } }
+    @Published private var playerDepth: [MobileTab: Int] = [:]
+
+    var showsPlayer: Bool { playerDepth[tab] != nil }
+
+    func showPlayer() {
+        guard !showsPlayer else { return }
+        if tab == .media {
+            mediaPath.append(MobileUtilityRoute.player)
+            playerDepth[.media] = mediaPath.count
+        } else {
+            musicPath.append(MobileUtilityRoute.player)
+            playerDepth[.music] = musicPath.count
+        }
     }
+
+    private func didNavigate(_ tab: MobileTab, depth: Int) {
+        if let start = playerDepth[tab], depth < start { playerDepth.removeValue(forKey: tab) }
+    }
+}
+
+private struct MobileHome: View {
+    let api: PultraAPI
+    @StateObject private var audio = NativeAudioPlayer()
+    @StateObject private var navigation = MobileNavigation()
+
+    var body: some View {
+        playerTabs
+            .environmentObject(audio)
+            .environmentObject(navigation)
+            .onDisappear { audio.stop() }
+    }
+
+    @ViewBuilder private var playerTabs: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.1, *) {
+            tabs(legacyMini: false)
+                .tabViewBottomAccessory(isEnabled: audio.currentTrack != nil && !navigation.showsPlayer) {
+                    NativeMiniPlayer(openPlayer: navigation.showPlayer)
+                }
+        } else {
+            tabs(legacyMini: true)
+        }
+        #else
+        tabs(legacyMini: true)
+        #endif
+    }
+
+    private func tabs(legacyMini: Bool) -> some View {
+        TabView(selection: $navigation.tab) {
+            NavigationStack(path: $navigation.mediaPath) {
+                NativeMediaView(api: api)
+                    .navigationDestination(for: MobileUtilityRoute.self, destination: utility)
+            }
+            .mobileVideoPresentation(api: api)
+            .safeAreaInset(edge: .bottom, spacing: 0) { if legacyMini { mini } }
+            .tabItem { Label("Медиа", systemImage: "film.stack") }
+            .tag(MobileTab.media)
+
+            NavigationStack(path: $navigation.musicPath) {
+                NativeMusicView(api: api)
+                    .navigationDestination(for: MobileUtilityRoute.self, destination: utility)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if legacyMini { mini } }
+            .tabItem { Label("Музыка", systemImage: "music.note") }
+            .tag(MobileTab.music)
+        }
+    }
+
+    @ViewBuilder private var mini: some View {
+        if audio.currentTrack != nil && !navigation.showsPlayer {
+            NativeMiniPlayer(openPlayer: navigation.showPlayer)
+        }
+    }
+
+    @ViewBuilder private func utility(_ route: MobileUtilityRoute) -> some View {
+        switch route {
+        case .account: MobileAccount(api: api)
+        case .player: NativeNowPlayingView()
+        }
+    }
+}
+
+private struct MobileLogin: View {
+    @EnvironmentObject private var session: PultraSession
+    @State private var address = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var busy = false
+    @State private var failure: String?
+    @FocusState private var focus: Field?
+    private enum Field { case address, username, password }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("http://192.168.88.17:3000", text: $address)
+                Section("Сервер") {
+                    TextField("http://hermes.lan:3000", text: $address)
+                        .keyboardType(.URL).textContentType(.URL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($focus, equals: .address).submitLabel(.next)
+                        .onSubmit { focus = .username }
                         .accessibilityLabel("Адрес сервера Pultra")
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .onSubmit(submit)
-                        .onChange(of: address) { problem = nil }
-                } header: {
-                    Text("Адрес сервера")
-                } footer: {
-                    Text(problem ?? "Введите адрес, по которому открываете Pultra в браузере.")
-                        .foregroundStyle(problem == nil ? Color.secondary : Color.red)
                 }
-                Button("Подключиться", action: submit)
-                    .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .navigationTitle("Сервер Pultra")
-            .toolbar {
-                if let cancel {
-                    ToolbarItem(placement: .cancellationAction) { Button("Отмена", action: cancel) }
+                Section("Учётная запись") {
+                    TextField("Логин", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($focus, equals: .username).submitLabel(.next)
+                        .onSubmit { focus = .password }
+                    SecureField("Пароль", text: $password)
+                        .textContentType(.password)
+                        .focused($focus, equals: .password).submitLabel(.go)
+                        .onSubmit(signIn)
+                }
+                if let message = failure ?? session.notice {
+                    Text(message).foregroundStyle(.red)
+                }
+                Section {
+                    Button(action: signIn) {
+                        HStack {
+                            Spacer()
+                            if busy { ProgressView() } else { Text("Войти").fontWeight(.semibold) }
+                            Spacer()
+                        }
+                    }
+                    .disabled(!canSubmit)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Вход в Pultra")
         }
+        .onAppear { if address.isEmpty { address = session.lastOrigin } }
     }
 
-    private func submit() {
-        do {
-            connect(try ServerAddress(address))
-        } catch {
-            problem = error.localizedDescription
+    private var canSubmit: Bool {
+        !busy && !address.isEmpty && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    private func signIn() {
+        guard canSubmit else { return }
+        focus = nil
+        busy = true
+        failure = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await session.login(address: address, username: username.trimmingCharacters(in: .whitespacesAndNewlines), password: password)
+                password = ""
+            } catch {
+                failure = error.localizedDescription
+            }
         }
     }
 }
 
-private struct Dashboard: View {
-    @StateObject private var browser: DashboardBrowser
-    @State private var changingServer = false
-    let connect: (ServerAddress) -> Void
+struct MobileIdentity: Decodable {
+    let username: String
+    let displayName: String?
+}
 
-    init(server: ServerAddress, connect: @escaping (ServerAddress) -> Void) {
-        _browser = StateObject(wrappedValue: DashboardBrowser(server: server))
-        self.connect = connect
+struct MobileAccountButton: View {
+    var body: some View {
+        NavigationLink(value: MobileUtilityRoute.account) {
+            Label("Учётная запись", systemImage: "person.crop.circle")
+        }
+        .accessibilityIdentifier("mobile.account")
     }
+}
+
+private struct MobileAccount: View {
+    let api: PultraAPI
+    @EnvironmentObject private var session: PultraSession
+    @State private var user: MobileIdentity?
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                DashboardWebView(browser: browser)
-                if let failure = browser.failure {
-                    ContentUnavailableView {
-                        Label("Не удалось открыть Pultra", systemImage: "network.slash")
-                    } description: {
-                        Text(failure)
-                    } actions: {
-                        Button("Повторить") { browser.retry() }
-                            .buttonStyle(.borderedProminent)
+        List {
+            if let user {
+                Section {
+                    Label(user.displayName ?? user.username, systemImage: "person.circle.fill")
+                        .font(.headline)
+                    if let name = user.displayName, name != user.username {
+                        LabeledContent("Логин", value: user.username)
                     }
-                    .background(Color(uiColor: .systemBackground))
-                } else if browser.opening {
-                    ProgressView("Подключаемся…")
-                        .padding()
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
-            Divider()
-            HStack {
-                Button { browser.webView.goBack() } label: {
-                    Label("Назад", systemImage: "chevron.backward").labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .disabled(!browser.canGoBack)
-                Spacer()
-                Button { changingServer = true } label: {
-                    Label(browser.server.url.host() ?? "Сервер", systemImage: "server.rack")
-                        .lineLimit(1)
-                }
-                .accessibilityLabel("Изменить сервер Pultra")
-                .accessibilityValue(browser.server.url.host() ?? "")
-                .frame(minHeight: 44)
-                Spacer()
-                Button { browser.retry() } label: {
-                    Label("Обновить", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-            }
-            .padding(.horizontal, 8)
-            .background(.bar)
+            Section { LabeledContent("Сервер", value: api.server.url.absoluteString) }
+            Button("Выйти из Pultra", role: .destructive) { session.signOut() }
+            if let notice = session.notice { Text(notice).foregroundStyle(.secondary) }
         }
-        .sheet(isPresented: $changingServer) {
-            ServerForm(initialAddress: browser.server.url.absoluteString, cancel: { changingServer = false }) { server in
-                changingServer = false
-                connect(server)
-            }
-        }
-        .alert(item: $browser.notice) { notice in
-            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("OK")))
-        }
-    }
-}
-
-private struct DashboardWebView: UIViewRepresentable {
-    let browser: DashboardBrowser
-
-    func makeCoordinator() -> DashboardBrowser { browser }
-
-    func makeUIView(context: Context) -> WKWebView {
-        browser.webView.load(URLRequest(url: browser.server.url))
-        return browser.webView
-    }
-
-    func updateUIView(_ webView: WKWebView, context: Context) {}
-
-    static func dismantleUIView(_ webView: WKWebView, coordinator: DashboardBrowser) {
-        coordinator.disconnect()
+        .navigationTitle("Учётная запись")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { user = try? await api.get("api/auth/me") }
     }
 }

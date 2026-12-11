@@ -1,49 +1,50 @@
 import AVFoundation
 import Foundation
 
-enum TVTitleKind: String, Decodable {
+enum LibraryTitleKind: String, Decodable {
     case movie = "Movie"
     case series = "Series"
 }
 
-struct TVTitle: Decodable, Identifiable, Hashable {
+struct LibraryTitle: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
-    let type: TVTitleKind
+    let type: LibraryTitleKind
     let year: Int?
     let played: Bool
 }
 
-struct TVSeason: Decodable, Identifiable, Hashable {
+struct MediaSeason: Decodable, Identifiable, Hashable {
     let seasonNumber: Int
-    let episodes: [TVEpisode]
+    let episodes: [MediaEpisode]
     var id: Int { seasonNumber }
 }
 
-struct TVEpisode: Decodable, Identifiable, Hashable {
+struct MediaEpisode: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
     let episodeNumber: Int?
     let played: Bool
 }
 
-enum TVPlaybackEvent: String {
+enum MediaPlaybackEvent: String {
     case start, progress, stop
 }
 
-struct TVPlayback {
+struct MediaPlayback {
     let item: AVPlayerItem
     fileprivate let itemID: String
     fileprivate let playSessionID: String?
     fileprivate let mediaSourceID: String?
 }
 
-enum TVAPIError: LocalizedError {
+enum PultraAPIError: LocalizedError {
     case http(Int, String?)
     case malformedResponse
     case unavailablePlayback
     case jellyfinLinkRequired
     case invalidID
+    case serverMessage(String)
 
     var statusCode: Int? {
         if case let .http(code, _) = self { return code }
@@ -63,7 +64,8 @@ enum TVAPIError: LocalizedError {
         case .malformedResponse: return "Не удалось прочитать ответ. Проверьте адрес и версию сервера Pultra."
         case .unavailablePlayback: return "Сервер не выдал доступ к этому видеопотоку. Проверьте версию Pultra на сервере."
         case .jellyfinLinkRequired: return "Проверьте привязку аккаунта Jellyfin в настройках Pultra и войдите заново."
-        case .invalidID: return "Некорректный идентификатор видео."
+        case .invalidID: return "Некорректный идентификатор записи."
+        case let .serverMessage(message): return message
         }
     }
 }
@@ -77,7 +79,7 @@ private final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
-struct TVAPI: Equatable {
+struct PultraAPI: Equatable {
     let server: ServerAddress
     var token: String? = nil
 
@@ -98,17 +100,17 @@ struct TVAPI: Equatable {
         let body = try JSONEncoder().encode(Login(username: username, password: password))
         let (data, _) = try await request("api/auth/login", body: body, authenticated: false)
         let reply = try decode(Reply.self, data: data)
-        guard !reply.token.isEmpty else { throw TVAPIError.malformedResponse }
+        guard !reply.token.isEmpty else { throw PultraAPIError.malformedResponse }
         return reply.token
     }
 
-    func library() async throws -> [TVTitle] {
+    func library() async throws -> [LibraryTitle] {
         let (data, _) = try await request("api/media/library")
-        return try decode([TVTitle].self, data: data)
+        return try decode([LibraryTitle].self, data: data)
     }
 
-    func seasons(seriesID: String) async throws -> [TVSeason] {
-        struct Reply: Decodable { let seasons: [TVSeason] }
+    func seasons(seriesID: String) async throws -> [MediaSeason] {
+        struct Reply: Decodable { let seasons: [MediaSeason] }
         try validateID(seriesID)
         let (data, _) = try await request("api/media/series/\(seriesID)")
         return try decode(Reply.self, data: data).seasons
@@ -119,7 +121,7 @@ struct TVAPI: Equatable {
             .appending(queryItems: [URLQueryItem(name: "jf", value: itemID)])
     }
 
-    func playback(itemID: String) async throws -> TVPlayback {
+    func playback(itemID: String) async throws -> MediaPlayback {
         struct Reply: Decodable {
             let url: String
             let playSessionId: String?
@@ -129,14 +131,14 @@ struct TVAPI: Equatable {
         try validateID(itemID)
         let (data, response) = try await request("api/media/play/\(itemID)", nativeHLS: true)
         let reply = try decode(Reply.self, data: data)
-        guard reply.linked else { throw TVAPIError.jellyfinLinkRequired }
+        guard reply.linked else { throw PultraAPIError.jellyfinLinkRequired }
         guard reply.url.hasPrefix("/api/media/jellyfin/"),
               let manifest = URL(string: reply.url, relativeTo: server.url)?.absoluteURL,
-              server.contains(manifest) else { throw TVAPIError.unavailablePlayback }
+              server.contains(manifest) else { throw PultraAPIError.unavailablePlayback }
         let components = manifest.pathComponents
         guard components.count >= 7, components[4].lowercased() == "videos",
               components[5].lowercased() == itemID.lowercased(),
-              manifest.pathExtension.lowercased() == "m3u8" else { throw TVAPIError.unavailablePlayback }
+              manifest.pathExtension.lowercased() == "m3u8" else { throw PultraAPIError.unavailablePlayback }
 
         // Use only the host- and item-scoped HLS grant. AVFoundation carries this cookie on
         // nested variant playlists and media segments without access to the application JWT.
@@ -147,18 +149,18 @@ struct TVAPI: Equatable {
                 .first(where: {
                     $0.name == "pultra_hls" && !$0.value.isEmpty && $0.isHTTPOnly &&
                     $0.domain.lowercased() == host.lowercased() && $0.path == itemPath
-                }) else { throw TVAPIError.unavailablePlayback }
+                }) else { throw PultraAPIError.unavailablePlayback }
 
         let restrictions: AVAssetReferenceRestrictions = [.forbidCrossSiteReference, .forbidRemoteReferenceToLocal]
         let asset = AVURLAsset(url: manifest, options: [
             AVURLAssetHTTPCookiesKey: [cookie],
             AVURLAssetReferenceRestrictionsKey: restrictions.rawValue,
         ])
-        return TVPlayback(item: AVPlayerItem(asset: asset), itemID: itemID,
+        return MediaPlayback(item: AVPlayerItem(asset: asset), itemID: itemID,
                           playSessionID: reply.playSessionId, mediaSourceID: reply.mediaSourceId)
     }
 
-    func report(_ event: TVPlaybackEvent, playback: TVPlayback, position: Double, duration: Double,
+    func report(_ event: MediaPlaybackEvent, playback: MediaPlayback, position: Double, duration: Double,
                 paused: Bool) async throws {
         struct Event: Encodable {
             let itemId: String
@@ -180,16 +182,35 @@ struct TVAPI: Equatable {
         _ = try await request("api/media/playback/logout", body: Data("{}".utf8))
     }
 
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        let data = try await requestData(path, query: query)
+        return try decode(T.self, data: data)
+    }
+
+    func post<T: Decodable>(_ path: String, body: Data = Data("{}".utf8)) async throws -> T {
+        let (data, _) = try await request(path, body: body)
+        return try decode(T.self, data: data)
+    }
+
+    func requestData(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        let (data, _) = try await request(path, query: query)
+        return data
+    }
+
     private func request(_ path: String, body: Data? = nil, authenticated: Bool = true,
-                         nativeHLS: Bool = false) async throws -> (Data, HTTPURLResponse) {
-        let url = server.url.appendingPathComponent(path)
+                         nativeHLS: Bool = false, query: [URLQueryItem] = []) async throws -> (Data, HTTPURLResponse) {
+        guard path.hasPrefix("api/"), !path.split(separator: "/").contains("..") else {
+            throw PultraAPIError.malformedResponse
+        }
+        let base = server.url.appendingPathComponent(path)
+        let url = query.isEmpty ? base : base.appending(queryItems: query)
         var req = URLRequest(url: url)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         if nativeHLS {
             req.setValue("1", forHTTPHeaderField: "X-Pultra-Native-HLS")
         }
         if authenticated {
-            guard let token else { throw TVAPIError.http(401, nil) }
+            guard let token else { throw PultraAPIError.http(401, nil) }
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -198,21 +219,33 @@ struct TVAPI: Equatable {
             req.httpBody = body
         }
         let (data, response) = try await Self.session.data(for: req)
-        guard let response = response as? HTTPURLResponse else { throw TVAPIError.malformedResponse }
+        guard let response = response as? HTTPURLResponse else { throw PultraAPIError.malformedResponse }
         guard (200..<300).contains(response.statusCode) else {
-            struct ErrorBody: Decodable { let code: String? }
-            throw TVAPIError.http(response.statusCode, (try? decode(ErrorBody.self, data: data))?.code)
+            struct ErrorBody: Decodable { let code: String?; let error: String?; let reason: String? }
+            let detail = try? decode(ErrorBody.self, data: data)
+            if authenticated && response.statusCode == 401 &&
+                (path == "api/auth/me" || detail?.error == "unauthorized" || detail?.error == "invalid or expired token") {
+                await MainActor.run {
+                    NotificationCenter.default.post(name: .pultraLoginExpired, object: self)
+                }
+            }
+            if detail?.reason == "jellyfin_auth_required" { throw PultraAPIError.jellyfinLinkRequired }
+            if response.statusCode == 403, detail?.code == nil, let message = detail?.error,
+               !message.isEmpty, message.count <= 240 {
+                throw PultraAPIError.serverMessage(message)
+            }
+            throw PultraAPIError.http(response.statusCode, detail?.code)
         }
         return (data, response)
     }
 
     private func decode<T: Decodable>(_ type: T.Type, data: Data) throws -> T {
         do { return try JSONDecoder().decode(type, from: data) }
-        catch { throw TVAPIError.malformedResponse }
+        catch { throw PultraAPIError.malformedResponse }
     }
 
-    private func validateID(_ id: String) throws {
+    func validateID(_ id: String) throws {
         let pattern = "^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$"
-        guard id.range(of: pattern, options: .regularExpression) != nil else { throw TVAPIError.invalidID }
+        guard id.range(of: pattern, options: .regularExpression) != nil else { throw PultraAPIError.invalidID }
     }
 }

@@ -12,8 +12,8 @@ private enum LibraryFilter: String, CaseIterable {
 }
 
 struct TVLibraryScreen: View {
-    let api: TVAPI
-    @EnvironmentObject private var session: TVSession
+    let api: PultraAPI
+    @EnvironmentObject private var session: PultraSession
     @State private var filter = LibraryFilter.all
     @State private var selection: TVSelection?
     @State private var revision = 0
@@ -71,14 +71,14 @@ struct TVLibraryScreen: View {
             }
             .padding(.horizontal, 64)
             .padding(.vertical, 38)
-            .navigationDestination(for: TVTitle.self) { title in
+            .navigationDestination(for: LibraryTitle.self) { title in
                 TVSeriesScreen(api: api, title: title)
             }
             .fullScreenCover(item: $selection) { item in TVPlayerScreen(api: api, selection: item) }
         }
     }
 
-    private func poster(_ title: TVTitle) -> some View {
+    private func poster(_ title: LibraryTitle) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Color(white: 0.13)
                 .aspectRatio(2 / 3, contentMode: .fit)
@@ -111,8 +111,8 @@ struct TVLibraryScreen: View {
 }
 
 private struct TVSeriesScreen: View {
-    let api: TVAPI
-    let title: TVTitle
+    let api: PultraAPI
+    let title: LibraryTitle
     @State private var selection: TVSelection?
 
     var body: some View {
@@ -172,7 +172,7 @@ private struct TVLoadedContent<Value, Content: View>: View {
     var revision = 0
     let load: () async throws -> Value
     @ViewBuilder let content: (Value) -> Content
-    @EnvironmentObject private var session: TVSession
+    @EnvironmentObject private var session: PultraSession
     @State private var value: Value?
     @State private var failure: String?
     @State private var retry = 0
