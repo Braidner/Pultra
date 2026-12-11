@@ -88,5 +88,12 @@ final class CinemaPlaybackTests: XCTestCase {
 
         app.buttons["video.stop"].tap()
         XCTAssertTrue(app.buttons["media.play"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["media.synopsis"].exists)
+        let similar = controls["discovery.title.movie:8"].firstMatch
+        for _ in 0..<3 where !similar.isHittable { app.swipeUp() }
+        XCTAssertTrue(similar.isHittable)
+        similar.tap()
+        let nextSynopsis = app.staticTexts["media.synopsis"]
+        XCTAssertTrue(awaitLabel(nextSynopsis, "Сюжет второго фильма."))
     }
 }

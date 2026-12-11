@@ -7,7 +7,6 @@ struct MobileMediaDetail: View {
     @EnvironmentObject private var video: MobileMediaPlayback
     @EnvironmentObject private var catalogue: MobileLibraryState
     @EnvironmentObject private var navigation: MobileNavigation
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: MobileVideoSelection?
     @State private var autoplayPending: Bool
     @State private var movie: MobileMovieDetail?
@@ -72,24 +71,25 @@ struct MobileMediaDetail: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                hero
-                VStack(alignment: .leading, spacing: 16) {
-                    if let overview = movie?.overview ?? seriesInfo?.overview, !overview.isEmpty {
-                        Text(overview).font(.body).foregroundStyle(.secondary).textSelection(.enabled)
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    hero(in: viewport.size)
+                    MobileTitleAbout(title: title, movie: movie, series: seriesInfo)
+                    if failure != nil || loading || title.type == .series {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let failure {
+                                Text(failure).font(.callout).foregroundStyle(.secondary)
+                                Button("Повторить") { retry += 1 }
+                            } else if loading && seasons.isEmpty && movie == nil && selection == nil {
+                                ProgressView().frame(maxWidth: .infinity)
+                            }
+                            if title.type == .series { seasonLinks }
+                        }.padding(.horizontal, viewport.size.width >= 760 ? 52 : 20)
                     }
-                    if let failure {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(failure).font(.callout).foregroundStyle(.secondary)
-                            Button("Повторить") { retry += 1 }
-                        }
-                    } else if loading && seasons.isEmpty && movie == nil && selection == nil {
-                        ProgressView().frame(maxWidth: .infinity)
-                    }
-                    if title.type == .series { seasonLinks }
-                }.padding(.horizontal, 18)
-            }.padding(.bottom, 20)
+                    MobileSimilarTitles(api: api, title: title, movie: movie, series: seriesInfo)
+                }.padding(.bottom, 24)
+            }
         }
         .background(MobileTheme.canvas)
         .navigationBarTitleDisplayMode(.inline)
@@ -101,76 +101,77 @@ struct MobileMediaDetail: View {
         }
     }
 
-    @ViewBuilder private var hero: some View {
-        if let selection {
-            let queue = episodes
-            let index = queue.firstIndex { $0.value.id == selection.id }
-            let previous = index.flatMap { $0 > 0 ? queue[$0 - 1] : nil }
-            let next = index.flatMap { $0 + 1 < queue.count ? queue[$0 + 1] : nil }
-            MobileInlineVideo(api: api, selection: selection,
-                              previous: previous.map { episode in { self.selection = select(episode) } },
-                              next: next.map { episode in { self.selection = select(episode) } },
-                              onStop: { self.selection = nil },
-                              onEnded: { self.selection = next.map(select) })
-                .aspectRatio(16 / 9, contentMode: .fit)
-        } else {
-            HStack(alignment: .bottom, spacing: 24) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(title.type == .series ? "СЕРИАЛ" : "ФИЛЬМ")
-                        .font(.caption.monospaced().weight(.semibold)).tracking(2)
-                        .foregroundStyle(.white.opacity(0.72))
-                    Text(displayTitle.uppercased())
-                        .font(MobileTheme.display(sizeClass == .regular ? 56 : 40)).lineSpacing(-3)
-                        .accessibilityAddTraits(.isHeader)
-                    if !facts.isEmpty { Text(facts).font(.subheadline.monospacedDigit()) }
-                    let genres = movie?.genres ?? seriesInfo?.genres ?? title.genres ?? []
-                    if !genres.isEmpty {
-                        Text(genres.prefix(4).joined(separator: " · ")).font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    if let action = watchAction {
-                        Button {
-                            autoplayPending = false
-                            selection = action.item
-                        } label: {
-                            Label(action.label, systemImage: "play.fill").multilineTextAlignment(.leading)
-                        }
-                        .modifier(MediaPlayStyle())
-                        .accessibilityIdentifier("media.play")
-                    } else if movie?.hasFile == false {
-                        Text("Файл недоступен").font(.subheadline)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                if sizeClass == .regular {
-                    MediaArtwork(url: api.posterURL(itemID: title.id), symbol: "film", ratio: 2 / 3)
-                        .frame(width: 116).clipShape(RoundedRectangle(cornerRadius: 9))
-                }
+    private var genres: [String] { movie?.genres ?? seriesInfo?.genres ?? title.genres ?? [] }
+    private var kindLabel: String { title.type == .series ? "Сериал" : "Фильм" }
+
+    private func hero(in viewport: CGSize) -> some View {
+        let poster = api.posterURL(itemID: title.id)
+        let backdrop = api.backdropURL(itemID: title.id)
+        // The artwork and transport occupy the same rectangle, including when the title wraps.
+        return MobileTitleHero(title: displayTitle, kindLabel: kindLabel, facts: facts,
+                               overview: movie?.overview ?? seriesInfo?.overview, genres: genres,
+                               posterURL: poster, backdropURL: backdrop, viewport: viewport) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { heroActions }
+                VStack(alignment: .leading, spacing: 8) { heroActions }
             }
-            .foregroundStyle(.white)
-            .padding(sizeClass == .regular ? 32 : 20)
-            .frame(maxWidth: .infinity, minHeight: sizeClass == .regular ? 390 : 300, alignment: .bottomLeading)
-            .background {
-                GeometryReader { geometry in
-                    MediaArtwork(url: api.backdropURL(itemID: title.id), fallback: api.posterURL(itemID: title.id),
-                                 symbol: title.type == .series ? "tv" : "film",
-                                 ratio: geometry.size.width / max(1, geometry.size.height))
-                    .overlay {
-                        LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.82)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                }
+        }
+        .opacity(selection == nil ? 1 : 0)
+        .accessibilityHidden(selection != nil)
+        .allowsHitTesting(selection == nil)
+        .overlay {
+            if let selection {
+                let queue = episodes
+                let index = queue.firstIndex { $0.value.id == selection.id }
+                let previous = index.flatMap { $0 > 0 ? queue[$0 - 1] : nil }
+                let next = index.flatMap { $0 + 1 < queue.count ? queue[$0 + 1] : nil }
+                MobileInlineVideo(api: api, selection: selection, kindLabel: kindLabel, facts: facts,
+                                  genres: genres, posterURL: poster, backdropURL: backdrop,
+                                  sectionTitle: title.type == .series ? displayTitle : nil,
+                                  previous: previous.map { episode in { self.selection = select(episode) } },
+                                  next: next.map { episode in { self.selection = select(episode) } },
+                                  onStop: { self.selection = nil },
+                                  onEnded: { self.selection = next.map(select) })
             }
         }
     }
 
-    private var facts: String {
+    @ViewBuilder private var heroActions: some View {
+        if let action = watchAction {
+            Button {
+                autoplayPending = false
+                selection = action.item
+            } label: {
+                Label(action.label, systemImage: "play.fill")
+            }
+            .buttonStyle(MobileDetailPlayButton())
+            .accessibilityIdentifier("media.play")
+        }
+        if movie?.hasFile == false {
+            Label("Файл недоступен", systemImage: "exclamationmark.circle")
+                .font(.subheadline)
+        } else {
+            Label {
+                Text("В библиотеке")
+            } icon: {
+                Image(systemName: "checkmark.circle").foregroundStyle(MobileTheme.accent)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14).frame(minHeight: 44)
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.3)) }
+        }
+    }
+
+    private var facts: [String] {
         var values: [String] = []
-        if let year = movie?.year ?? title.year { values.append(String(year)) }
-        if let runtime = movie?.runtime, runtime > 0 { values.append("\(runtime) мин") }
+        if let year = movie?.year ?? seriesInfo?.year ?? title.year { values.append(String(year)) }
+        if let runtime = movie?.runtime ?? seriesInfo?.runtime, runtime > 0 {
+            values.append(title.type == .series ? "\(runtime) мин / эп." : "\(runtime) мин")
+        }
         if let rating = movie?.rating ?? seriesInfo?.rating, rating > 0 {
             values.append("★ " + rating.formatted(.number.precision(.fractionLength(1))))
         }
-        return values.joined(separator: "  ·  ")
+        return values
     }
 
     @ViewBuilder private var seasonLinks: some View {
@@ -315,6 +316,152 @@ struct MobileSeasonView: View {
             }
             if let items = try? await continued, !Task.isCancelled { recent = items }
             if !Task.isCancelled { loadedRevision = revision }
+        }
+    }
+}
+
+struct MobileTitleHero<Actions: View>: View {
+    let title: String
+    let kindLabel: String
+    let facts: [String]
+    let overview: String?
+    let genres: [String]
+    let posterURL: URL?
+    let backdropURL: URL?
+    let viewport: CGSize
+    @ViewBuilder var actions: () -> Actions
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var wide: Bool { viewport.width >= 760 && !typeSize.isAccessibilitySize }
+    private var minimumHeight: CGFloat {
+        wide ? max(460, viewport.height * 0.56) : max(300, viewport.height * 0.50)
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: wide ? 36 : 18) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(kindLabel.uppercased())
+                    .font(.caption2.monospaced().weight(.semibold)).tracking(2.4)
+                    .foregroundStyle(.white.opacity(0.69)).padding(.bottom, 8)
+                Text(title)
+                    .font(MobileTheme.display(wide ? 68 : 46))
+                    .tracking(wide ? -0.68 : -0.46).lineSpacing(-4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader).padding(.bottom, 10)
+                if !facts.isEmpty {
+                    Text(facts.joined(separator: "  ·  "))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.74)).padding(.bottom, 10)
+                }
+                if let overview, !overview.isEmpty {
+                    Text(overview)
+                        .font(wide ? .subheadline : .footnote).lineSpacing(3)
+                        .lineLimit(wide ? 3 : 2)
+                        .frame(maxWidth: 720, alignment: .leading)
+                        .foregroundStyle(.white.opacity(0.84)).padding(.bottom, 12)
+                }
+                if !genres.isEmpty { MobileDetailGenreChips(genres: genres).padding(.bottom, 14) }
+                actions()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if wide, let posterURL {
+                MediaArtwork(url: posterURL, symbol: "film", ratio: 2 / 3)
+                    .frame(width: 130).clipShape(RoundedRectangle(cornerRadius: 11))
+                    .shadow(color: .black.opacity(0.55), radius: 20, y: 12)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, wide ? 52 : 20)
+        .padding(.top, wide ? 68 : 46)
+        .padding(.bottom, wide ? 42 : 28)
+        .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .bottomLeading)
+        .background {
+            GeometryReader { geometry in
+                ZStack {
+                    Color.black
+                    if let art = backdropURL ?? posterURL {
+                        MediaArtwork(url: art, fallback: backdropURL == nil ? nil : posterURL, symbol: "film",
+                                     ratio: geometry.size.width / max(1, geometry.size.height))
+                    }
+                    LinearGradient(stops: [
+                        .init(color: MobileTheme.canvas.opacity(0.72), location: 0),
+                        .init(color: MobileTheme.canvas.opacity(0.32), location: 0.44),
+                        .init(color: MobileTheme.canvas.opacity(0.06), location: 0.72),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(stops: [
+                        .init(color: MobileTheme.canvas.opacity(0.72), location: 0),
+                        .init(color: MobileTheme.canvas.opacity(0.20), location: 0.28),
+                        .init(color: .clear, location: 0.65)
+                    ], startPoint: .bottom, endPoint: .top)
+                }
+            }
+        }
+    }
+}
+
+struct MobileDetailPlayButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        return configuration.label
+            .font(.subheadline.weight(.bold)).foregroundStyle(.white)
+            .padding(.horizontal, 22).frame(minHeight: 44)
+            .background(Color(red: 0.898, green: 0.2, blue: 0.2), in: shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.7) }
+            .shadow(color: .red.opacity(0.22), radius: 13, y: 7)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+    }
+}
+
+struct MobileDetailGenreChips: View {
+    let genres: [String]
+
+    var body: some View {
+        DetailChipLayout {
+            ForEach(Array(genres.prefix(4).enumerated()), id: \.offset) { _, name in
+                Text(name.uppercased())
+                    .font(.caption2.weight(.bold)).tracking(0.7)
+                    .foregroundStyle(.white.opacity(0.76))
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(.white.opacity(0.24)) }
+            }
+        }
+    }
+}
+
+private struct DetailChipLayout: Layout {
+    private let spacing: CGFloat = 7
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: width.isFinite ? width : nil, height: nil))
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            points.append(CGPoint(x: x, y: y))
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + spacing
+        }
+        return (points, CGSize(width: usedWidth, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let points = arrange(subviews, width: bounds.width).points
+        for (view, point) in zip(subviews, points) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
+                       proposal: .init(width: bounds.width, height: nil))
         }
     }
 }

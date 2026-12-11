@@ -12,17 +12,26 @@ struct LibraryTitle: Decodable, Identifiable, Hashable {
     let type: LibraryTitleKind
     let year: Int?
     let played: Bool
+    let rating: Double?
+    let childCount: Int?
+    let tmdbId: Int?
+    let tvdbId: Int?
     let genres: [String]?
     let animationKind: String?
     let addedAt: String?
 
     init(id: String, name: String, type: LibraryTitleKind, year: Int?, played: Bool,
-         genres: [String]? = nil, animationKind: String? = nil, addedAt: String? = nil) {
+         genres: [String]? = nil, animationKind: String? = nil, addedAt: String? = nil,
+         rating: Double? = nil, childCount: Int? = nil, tmdbId: Int? = nil, tvdbId: Int? = nil) {
         self.id = id
         self.name = name
         self.type = type
         self.year = year
         self.played = played
+        self.rating = rating
+        self.childCount = childCount
+        self.tmdbId = tmdbId
+        self.tvdbId = tvdbId
         self.genres = genres
         self.animationKind = animationKind
         self.addedAt = addedAt

@@ -26,6 +26,10 @@ struct MobileSeriesMetadata: Decodable {
     let overview: String?
     let genres: [String]
     let network: String?
+    let year: Int?
+    let runtime: Int?
+    let tmdbId: Int?
+    let tvdbId: Int?
     let rating: Double?
 }
 
@@ -38,6 +42,8 @@ struct MobileMovieDetail: Decodable {
     let runtime: Int?
     let rating: Double?
     let hasFile: Bool
+    let studio: String?
+    let tmdbId: Int?
     let seriesTarget: SeriesTarget?
 
     struct SeriesTarget: Decodable {

@@ -185,38 +185,44 @@ struct DiscoveryDetailScreen: View {
     @State private var failure: String?
     @State private var actionFailure: String?
     @State private var retry = 0
-    @Environment(\.horizontalSizeClass) private var sizeClass
-
     var body: some View {
         Group {
             if let title = detail?.libraryTitle(for: item) {
                 MobileMediaDetail(api: api, title: title)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        DiscoveryArtwork(api: api, image: detail?.backdropRemote ?? item.backdrop,
-                                         fallback: detail?.posterRemote ?? item.poster, wide: true,
-                                         symbol: item.kind.symbol, ratio: sizeClass == .regular ? 2.6 : 1.65)
-                            .overlay(alignment: .bottom) {
-                                LinearGradient(colors: [.clear, MobileTheme.canvas], startPoint: .center, endPoint: .bottom)
-                            }.padding(.horizontal, -18)
-                        Text(item.title.uppercased()).font(MobileTheme.display(40)).accessibilityAddTraits(.isHeader)
-                        Text(facts).font(.subheadline).foregroundStyle(.secondary)
-                        if let genres = detail?.genres, !genres.isEmpty {
-                            Text(genres.joined(separator: " · ")).font(.subheadline.bold())
-                        }
-                        if let overview = detail?.overview.flatMap({ $0.isEmpty ? nil : $0 }) ?? item.overview, !overview.isEmpty {
-                            Text(overview).textSelection(.enabled)
-                        }
-                        if loading {
-                            ProgressView().frame(maxWidth: .infinity)
-                        } else if let failure {
-                            DiscoveryRetry(message: failure) { retry += 1 }
-                        } else {
-                            Label("Пока нет в медиатеке", systemImage: "film")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }.padding(.horizontal, 18).padding(.bottom, 24)
+                GeometryReader { viewport in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            MobileTitleHero(
+                                title: detailTitle, kindLabel: item.kind.label, facts: facts, overview: overview,
+                                genres: detail?.genres ?? [],
+                                posterURL: api.discoveryArt(detail?.posterRemote ?? item.poster, width: "w342"),
+                                backdropURL: api.discoveryArt(detail?.backdropRemote ?? item.backdrop, width: "w1280"),
+                                viewport: viewport.size
+                            ) {
+                                if store.preferredTitles != nil {
+                                    let saved = store.status(item) == "watchlist"
+                                    Button { setPreference(saved ? nil : "watchlist") } label: {
+                                        Label(saved ? "Убрать из списка" : "В мой список",
+                                              systemImage: saved ? "bookmark.slash" : "bookmark")
+                                    }
+                                    .buttonStyle(MobileDetailPlayButton()).disabled(store.saving.contains(item.id))
+                                }
+                            }
+                            MobileTitleAbout(item: item, detail: detail)
+                            Group {
+                                if loading {
+                                    ProgressView().frame(maxWidth: .infinity)
+                                } else if let failure {
+                                    DiscoveryRetry(message: failure) { retry += 1 }
+                                } else {
+                                    Label("Пока нет в медиатеке", systemImage: "film")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }.padding(.horizontal, viewport.size.width >= 760 ? 52 : 20)
+                            MobileSimilarTitles(api: api, item: item)
+                        }.padding(.bottom, 24)
+                    }
                 }.background(MobileTheme.canvas)
             }
         }
@@ -255,6 +261,9 @@ struct DiscoveryDetailScreen: View {
         } message: {
             Text(actionFailure ?? "")
         }
+        .task {
+            if store.preferredTitles == nil { await store.loadPreferences(api) }
+        }
         .task(id: retry) {
             if detail != nil { return }
             loading = true
@@ -272,9 +281,25 @@ struct DiscoveryDetailScreen: View {
         }
     }
 
-    private var facts: String {
-        guard let runtime = detail?.runtime, runtime > 0 else { return item.subtitle }
-        return item.subtitle + " · \(runtime) мин"
+    private var detailTitle: String {
+        guard let name = detail?.title, !name.isEmpty, name != "—" else { return item.title }
+        return name
+    }
+
+    private var overview: String? {
+        detail?.overview.flatMap { $0.isEmpty ? nil : $0 } ?? item.overview
+    }
+
+    private var facts: [String] {
+        var values: [String] = []
+        if let year = item.year { values.append(String(year)) }
+        if let runtime = detail?.runtime, runtime > 0 {
+            values.append(item.kind == .series ? "\(runtime) мин / эп." : "\(runtime) мин")
+        }
+        if let rating = item.rating, rating > 0 {
+            values.append("★ " + rating.formatted(.number.precision(.fractionLength(1))))
+        }
+        return values
     }
 
     private func setPreference(_ status: String?) {

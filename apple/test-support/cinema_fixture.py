@@ -10,7 +10,7 @@ movie = "1" * 32
 title = "Проверочный фильм"
 hls = f"/api/media/jellyfin/videos/{movie}/"
 discovery = dict(kind="movie", tmdbId=7, title=title, year=2026, overview="Тестовый фильм.")
-library = dict(id=movie, name=title, type="Movie", year=2026, genres=["Драма"], played=False)
+library = dict(id=movie, name=title, type="Movie", year=2026, genres=["Драма"], tmdbId=7, played=False)
 
 
 class API(BaseHTTPRequestHandler):
@@ -68,11 +68,15 @@ class API(BaseHTTPRequestHandler):
             "/api/media/preferences": [],
             "/api/media/discover/because": [],
             "/api/media/tmdb/search": [discovery],
+            "/api/media/discover/similar/movie/7": [dict(discovery, tmdbId=8, title="Другой фильм")],
+            "/api/media/discover/similar/movie/8": [],
+            "/api/media/discover/detail/movie/8": dict(jellyfinId="", title="Другой фильм", genres=["Драма"],
+                                                       overview="Сюжет второго фильма."),
             "/api/media/discover/detail/movie/7": dict(jellyfinId=movie, title=title, genres=library["genres"]),
             "/api/media/discover/rails": dict(configured=True, hero=discovery,
                                               genres=dict(movie=[], series=[]), rails=[]),
             f"/api/media/detail/movie/{movie}": dict(jellyfinId=movie, title=title,
-                                                     genres=library["genres"], hasFile=True),
+                                                     genres=library["genres"], tmdbId=7, overview="Сюжет первого фильма.", hasFile=True),
         }
         if path in routes:
             self.reply(routes[path])

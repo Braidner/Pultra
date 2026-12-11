@@ -140,10 +140,13 @@ struct NativeMediaView: View {
                                         MediaArtwork(url: api.backdropURL(itemID: item.seriesId ?? item.id),
                                                      fallback: api.posterURL(itemID: item.seriesId ?? item.id),
                                                      symbol: "film", ratio: 16 / 9)
+                                            .overlay { MediaPosterShade() }
                                             .overlay(alignment: .bottom) { MediaProgress(percent: item.positionPct) }
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .clipShape(RoundedRectangle(cornerRadius: 12))
                                         Text(item.title).font(.subheadline.weight(.semibold))
                                             .lineLimit(2).multilineTextAlignment(.leading)
+                                        Text("Просмотрено \(item.positionPct)%")
+                                            .font(.caption2.monospaced()).foregroundStyle(.secondary)
                                     }.frame(width: min(width * 0.58, 270), alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
@@ -217,12 +220,7 @@ struct NativeMediaView: View {
 
     private func sectionHeading(_ name: String, count: Int, route: MediaCatalogueRoute) -> some View {
         NavigationLink(value: route) {
-            HStack(spacing: 8) {
-                Text(name).font(.title3.bold()).foregroundStyle(.primary)
-                Spacer()
-                Text(count.formatted()).font(.subheadline.monospacedDigit())
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-            }
+            MediaShelfHeading(title: name, count: count)
             .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -292,26 +290,26 @@ private struct MediaFeature: View {
                              symbol: "film", ratio: width / height)
             }
             .overlay {
-                LinearGradient(stops: [.init(color: .clear, location: 0.1),
-                                       .init(color: .black.opacity(0.22), location: 0.48),
-                                       .init(color: .black.opacity(0.92), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
+                MediaHeroVignette(width: width)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(item.resume == nil ? "В БИБЛИОТЕКЕ" : "ПРОДОЛЖИТЬ ПРОСМОТР")
-                        .font(.caption.monospaced().weight(.semibold)).tracking(2).foregroundStyle(.white.opacity(0.76))
-                    Text(item.title.uppercased())
+                    MediaHeroEyebrow(text: item.resume == nil ? "В библиотеке" : "Продолжить просмотр")
+                    Text(item.title)
                         .font(MobileTheme.display(width < 520 ? 45 : 66))
                         .kerning(-1.5).lineSpacing(-4).lineLimit(typeSize.isAccessibilitySize ? 4 : 3)
                         .minimumScaleFactor(0.72).accessibilityAddTraits(.isHeader)
-                    Text(item.detail.subtitle).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.88))
+                    HStack(spacing: 10) {
+                        Text(item.detail.subtitle).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.82))
+                        if let rating = item.detail.rating, rating > 0 { MediaRatingBadge(rating: rating) }
+                    }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) { actions }
                         VStack(alignment: .leading, spacing: 6) { actions }
                     }
                 }
                 .foregroundStyle(.white)
+                .frame(maxWidth: max(1, min(width - 36, 650)), alignment: .leading)
                 .padding(.horizontal, width < 520 ? 18 : 32).padding(.bottom, 26)
             }
             .overlay(alignment: .bottom) {
@@ -379,23 +377,134 @@ struct MediaProgress: View {
     }
 }
 
+struct MediaShelfHeading: View {
+    let title: String
+    var count: Int?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title.uppercased()).font(MobileTheme.display(21, relativeTo: .headline))
+                .tracking(0.65).multilineTextAlignment(.leading)
+            Rectangle().fill(.white.opacity(0.12)).frame(minWidth: 12, maxWidth: .infinity, maxHeight: 1)
+            if let count {
+                Text(count.formatted()).font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct MediaHeroEyebrow: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(MobileTheme.accent).frame(width: 6, height: 6)
+            Text(text.uppercased()).font(.caption2.weight(.heavy)).tracking(1.7)
+                .foregroundStyle(.white.opacity(0.8))
+        }
+    }
+}
+
+struct MediaHeroVignette: View {
+    let width: CGFloat
+
+    var body: some View {
+        ZStack {
+            if width > 560 {
+                LinearGradient(stops: [
+                    .init(color: MobileTheme.canvas.opacity(0.9), location: 0),
+                    .init(color: MobileTheme.canvas.opacity(0.52), location: 0.42),
+                    .init(color: .clear, location: 0.76)
+                ], startPoint: .leading, endPoint: .trailing)
+            }
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.08),
+                .init(color: .black.opacity(0.18), location: 0.44),
+                .init(color: Color(red: 0.065, green: 0.034, blue: 0.038).opacity(0.85), location: 0.87),
+                .init(color: MobileTheme.canvas, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct MediaRatingBadge: View {
+    let rating: Double
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "star.fill").foregroundStyle(Color(red: 1, green: 0.81, blue: 0.37))
+            Text(rating.formatted(.number.precision(.fractionLength(1))))
+        }
+        .font(.caption2.monospacedDigit().weight(.bold)).foregroundStyle(.white)
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(.black.opacity(0.73), in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Рейтинг \(rating.formatted(.number.precision(.fractionLength(1)))) из десяти")
+    }
+}
+
+private struct MediaPosterShade: View {
+    var body: some View {
+        LinearGradient(stops: [.init(color: .clear, location: 0.5),
+                               .init(color: .black.opacity(0.56), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct MediaPosterCard<Art: View>: View {
+    let title: String
+    let subtitle: String
+    let rating: Double?
+    var seasonCount: Int?
+    var played = false
+    @ViewBuilder let art: () -> Art
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            art()
+                .overlay { MediaPosterShade() }
+                .overlay(alignment: .topTrailing) {
+                    if let seasonCount, seasonCount > 0 {
+                        Text("\(seasonCount) сез.")
+                            .font(.caption2.monospacedDigit().weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(.black.opacity(0.7), in: Capsule()).padding(7)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let rating, rating > 0 { MediaRatingBadge(rating: rating).padding(7) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if played {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .black.opacity(0.7))
+                            .padding(7).accessibilityLabel("Просмотрено")
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.12), lineWidth: 0.7) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                Text(subtitle).font(.caption2.monospaced()).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct MediaPoster: View {
     let api: PultraAPI
     let title: LibraryTitle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        MediaPosterCard(title: title.name, subtitle: title.subtitle, rating: title.rating,
+                        seasonCount: title.type == .series ? title.childCount : nil, played: title.played) {
             MediaArtwork(url: api.posterURL(itemID: title.id), symbol: title.type == .series ? "tv" : "film", ratio: 2 / 3)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .bottomTrailing) {
-                    if title.played {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.white, .black.opacity(0.7)).padding(6).accessibilityLabel("Просмотрено")
-                    }
-                }
-            Text(title.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-            Text(title.subtitle).font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
     }
 }
 

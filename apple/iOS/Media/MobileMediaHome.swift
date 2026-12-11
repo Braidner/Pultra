@@ -28,6 +28,7 @@ struct MobileMediaHome: View {
             case .discovery: NativeDiscoveryView(api: api).environmentObject(discovery)
             }
         }
+        .mobileDiscoveryDestinations(api: api, store: discovery)
         .background(MobileTheme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

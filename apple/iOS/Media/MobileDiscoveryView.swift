@@ -8,6 +8,41 @@ enum DiscoveryRoute: Hashable {
     case search
 }
 
+extension View {
+    func mobileDiscoveryDestinations(api: PultraAPI, store: DiscoveryStore) -> some View {
+        navigationDestination(for: DiscoveryRoute.self) { route in
+            switch route {
+            case let .title(item):
+                DiscoveryDetailScreen(api: api, item: item, store: store)
+                    .task { if store.preferredTitles == nil { await store.loadPreferences(api) } }
+            case let .shelf(rail):
+                DiscoveryShelfScreen(api: api, rail: rail, store: store)
+            case let .genre(kind, genre):
+                DiscoveryGenreScreen(api: api, kind: kind, genre: genre, store: store)
+            case .genres:
+                if let home = store.home { genreDirectory(home.genres) }
+            case .search:
+                DiscoverySearchScreen(api: api)
+            }
+        }
+    }
+
+    private func genreDirectory(_ genres: DiscoveryHome.Genres) -> some View {
+        List {
+            ForEach([DiscoveryKind.movie, .series], id: \.self) { kind in
+                let items = kind == .movie ? genres.movie : genres.series
+                if !items.isEmpty {
+                    Section(kind == .movie ? "Фильмы" : "Сериалы") {
+                        ForEach(items) { genre in
+                            NavigationLink(genre.name, value: DiscoveryRoute.genre(kind, genre))
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("Жанры").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 @MainActor
 final class DiscoveryStore: ObservableObject {
     @Published private(set) var preferredTitles: [DiscoveryTitle]?
@@ -116,20 +151,6 @@ struct NativeDiscoveryView: View {
             .scrollPosition(id: $store.anchor, anchor: .top)
             .refreshable { await store.refresh(api) }
         }
-        .navigationDestination(for: DiscoveryRoute.self) { route in
-            switch route {
-            case let .title(item):
-                DiscoveryDetailScreen(api: api, item: item, store: store)
-            case let .shelf(rail):
-                DiscoveryShelfScreen(api: api, rail: rail, store: store)
-            case let .genre(kind, genre):
-                DiscoveryGenreScreen(api: api, kind: kind, genre: genre, store: store)
-            case .genres:
-                if let home = store.home { genreDirectory(home.genres) }
-            case .search:
-                DiscoverySearchScreen(api: api)
-            }
-        }
         .task { if store.home == nil { await store.refresh(api) } }
     }
 
@@ -168,11 +189,8 @@ struct NativeDiscoveryView: View {
         else { route = .shelf(rail) }
         return VStack(alignment: .leading, spacing: 8) {
             NavigationLink(value: route) {
-                HStack {
-                    Text(rail.label).font(.title3.bold()).multilineTextAlignment(.leading)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-                }.frame(minHeight: 44).contentShape(Rectangle())
+                MediaShelfHeading(title: rail.label, count: rail.genre == nil ? rail.items.count : nil)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.horizontal, 18).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
@@ -185,23 +203,6 @@ struct NativeDiscoveryView: View {
             .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
         }
     }
-
-    private func genreDirectory(_ genres: DiscoveryHome.Genres) -> some View {
-        List {
-            ForEach([DiscoveryKind.movie, .series], id: \.self) { kind in
-                let items = kind == .movie ? genres.movie : genres.series
-                if !items.isEmpty {
-                    Section(kind == .movie ? "Фильмы" : "Сериалы") {
-                        ForEach(items) { genre in
-                            NavigationLink(genre.name, value: DiscoveryRoute.genre(kind, genre))
-                        }
-                    }
-                }
-            }
-        }.navigationTitle("Жанры").navigationBarTitleDisplayMode(.inline)
-    }
-
-
 }
 
 struct DiscoveryArtwork: View {
@@ -238,22 +239,26 @@ private struct DiscoveryHero: View {
                                  symbol: item.kind.symbol, ratio: max(width, 1) / height)
             }
             .overlay {
-                LinearGradient(colors: [.clear, .black.opacity(0.2), .black.opacity(0.94)],
-                               startPoint: .top, endPoint: .bottom)
+                MediaHeroVignette(width: width)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("В тренде сейчас").font(.caption.bold()).textCase(.uppercase).tracking(1.5)
-                    Text(item.title.uppercased()).font(MobileTheme.display(width < 520 ? 42 : 64))
+                    MediaHeroEyebrow(text: "В тренде сейчас")
+                    Text(item.title).font(MobileTheme.display(width < 520 ? 42 : 64))
                         .kerning(-1).lineLimit(3).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-                    Text(item.subtitle).font(.subheadline.weight(.semibold))
+                    HStack(spacing: 10) {
+                        Text(item.catalogueSubtitle).font(.caption.monospaced()).foregroundStyle(.white.opacity(0.82))
+                        if let rating = item.rating, rating > 0 { MediaRatingBadge(rating: rating) }
+                    }
                     if let overview = item.overview, !overview.isEmpty {
                         Text(overview).font(.subheadline).lineLimit(2)
                     }
                     NavigationLink(value: DiscoveryRoute.title(item)) { Text("Подробнее") }
                         .modifier(MediaPlayStyle()).padding(.top, 4)
                         .accessibilityIdentifier("discovery.hero.detail")
-                }.foregroundStyle(.white).padding(.horizontal, width < 520 ? 18 : 32).padding(.bottom, 20)
+                }.foregroundStyle(.white)
+                    .frame(maxWidth: max(1, min(width - 36, 650)), alignment: .leading)
+                    .padding(.horizontal, width < 520 ? 18 : 32).padding(.bottom, 24)
             }
     }
 }
@@ -264,12 +269,9 @@ struct DiscoveryPosterLink: View {
 
     var body: some View {
         NavigationLink(value: DiscoveryRoute.title(item)) {
-            VStack(alignment: .leading, spacing: 5) {
+            MediaPosterCard(title: item.title, subtitle: item.catalogueSubtitle, rating: item.rating) {
                 DiscoveryArtwork(api: api, image: item.poster, symbol: item.kind.symbol, ratio: 2 / 3)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text(item.subtitle).font(.caption).foregroundStyle(.secondary)
-            }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
         }.buttonStyle(.plain).accessibilityIdentifier("discovery.title." + item.id)
     }
 }

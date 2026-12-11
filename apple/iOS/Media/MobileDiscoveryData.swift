@@ -19,9 +19,12 @@ struct DiscoveryTitle: Codable, Identifiable, Hashable {
     var status: String?
 
     var id: String { "\(kind.rawValue):\(tmdbId)" }
+    var catalogueSubtitle: String {
+        [kind.label, year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var subtitle: String {
-        var facts = [kind.label]
-        if let year { facts.append(String(year)) }
+        var facts = [catalogueSubtitle]
         if let rating, rating > 0 { facts.append("★ " + rating.formatted(.number.precision(.fractionLength(1)))) }
         return facts.joined(separator: " · ")
     }
@@ -72,7 +75,8 @@ struct DiscoveryDetail: Decodable {
         let id = seriesTarget?.jellyfinId ?? jellyfinId
         guard PultraAPI.canonicalItemID(id) != nil else { return nil }
         return LibraryTitle(id: id, name: item.title, type: seriesTarget != nil || item.kind == .series ? .series : .movie,
-                            year: item.year, played: false)
+                            year: item.year, played: false, rating: item.rating,
+                            tmdbId: seriesTarget == nil ? item.tmdbId : nil)
     }
 }
 

@@ -23,6 +23,12 @@ extension View {
 struct MobileInlineVideo: View {
     let api: PultraAPI
     let selection: MobileVideoSelection
+    var kindLabel: String? = nil
+    var facts: [String] = []
+    var genres: [String] = []
+    var posterURL: URL? = nil
+    var backdropURL: URL? = nil
+    var sectionTitle: String? = nil
     var previous: (() -> Void)? = nil
     var next: (() -> Void)? = nil
     let onStop: () -> Void
@@ -88,8 +94,9 @@ struct MobileInlineVideo: View {
     }
 
     private var surface: PultraVideoSurface {
-        PultraVideoSurface(controller: controller, title: selection.title, fullscreen: fullscreen,
-                           previous: previous, next: next, togglePlayback: togglePlayback, seek: seek,
+        PultraVideoSurface(controller: controller, title: selection.title, kindLabel: kindLabel,
+                           facts: facts, genres: genres, posterURL: posterURL, backdropURL: backdropURL,
+                           sectionTitle: sectionTitle, fullscreen: fullscreen, previous: previous, next: next, togglePlayback: togglePlayback, seek: seek,
                            toggleFullscreen: { fullscreen.toggle() }, stop: close, retry: start)
     }
 
