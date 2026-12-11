@@ -55,7 +55,7 @@ struct MobileCastShelf: View {
     @State private var members: [MediaCastMember] = []
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
             if source == loaded && !members.isEmpty {
                 let inset: CGFloat = sizeClass == .regular ? 52 : 20
                 VStack(alignment: .leading, spacing: 12) {
@@ -196,7 +196,7 @@ struct MobilePersonScreen: View {
     }
 
     private func films(_ credits: [MediaPerson.Credit]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: posterWidth), spacing: 12)],
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: posterWidth), spacing: 12, alignment: .topLeading)],
                   alignment: .leading, spacing: 20) {
             Section {
                 ForEach(credits) { credit in
