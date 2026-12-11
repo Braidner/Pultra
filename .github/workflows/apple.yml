@@ -68,7 +68,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test inline playback and fullscreen rotation
         run: |
-          command -v ffmpeg >/dev/null || brew install ffmpeg
           PULTRA_TEST_RESULTS="$RUNNER_TEMP/cinema.xcresult" apple/test-support/test-cinema.sh
       - uses: actions/upload-artifact@v4
         if: failure()

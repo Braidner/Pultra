@@ -27,9 +27,8 @@ sys.exit("An installed iOS simulator with an iPhone device is required.")
 ')
 device=$(xcrun simctl create "Pultra cinema test" "$model" "$runtime")
 xcrun simctl boot "$device"
-ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=12 \
-  -f lavfi -i sine=frequency=220 -t 90 -c:v libx264 -preset ultrafast -g 24 \
-  -c:a aac -hls_playlist_type vod -hls_time 2 -hls_list_size 0 -hls_segment_filename "$work/part%03d.ts" "$work/stream.m3u8"
+# 90 seconds of synthetic H.264 video and silent AAC, split into 6-second VOD segments.
+tar -xzf apple/test-support/cinema-vod.tar.gz -C "$work"
 python3 apple/test-support/cinema_fixture.py "$work" >"$work/fixture.log" 2>&1 &
 server_pid=$!
 for ((i=0; i<100; i++)); do

@@ -44,7 +44,7 @@ xcodebuild -project apple/Pultra.xcodeproj -scheme PultraTV \
 
 Эти же сборки описаны в [GitHub Actions](../.github/workflows/apple.yml). Проект включён в репозиторий. После изменений состава файлов или настроек в [project.yml](project.yml) его можно пересоздать командой `xcodegen generate --spec apple/project.yml`.
 
-Сценарий `apple/test-support/test-cinema.sh` проверяет переход из карточки в горизонтальный полный экран и обратно на временном симуляторе iPhone. Для запуска нужны установленная среда iOS Simulator и `ffmpeg`.
+Сценарий `apple/test-support/test-cinema.sh` проверяет переход из карточки в горизонтальный полный экран и обратно на временном симуляторе iPhone. Для запуска нужна установленная среда iOS Simulator. В репозитории есть короткий синтетический HLS-ролик для этой проверки.
 
 ## Воспроизведение
 
