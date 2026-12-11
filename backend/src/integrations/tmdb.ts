@@ -13,6 +13,8 @@ export interface TmdbItem {
   tmdbId: number;
   title: string;
   originalTitle: string | null;
+  originalLanguage?: string;
+  originCountries?: string[];
   year: number | null;
   overview: string;
   poster: string | null;
@@ -242,10 +244,18 @@ export async function tmdbSimilar(kind: "movie" | "series", tmdbId: number): Pro
   return mapList(data, tv ? "tv" : "movie");
 }
 
-export async function tmdbDetails(kind: "movie" | "series", tmdbId: number): Promise<TmdbItem | null> {
+export async function tmdbDetails(kind: "movie" | "series", tmdbId: number, includeOrigins = false): Promise<TmdbItem | null> {
   const tv = kind === "series";
   const data = await tmdbGet(`/${tv ? "tv" : "movie"}/${tmdbId}`, { append_to_response: "videos" });
-  return mapItem(data, tv ? "tv" : "movie");
+  const item = mapItem(data, tv ? "tv" : "movie");
+  if (item && includeOrigins) {
+    item.originalLanguage = typeof data.original_language === "string" ? data.original_language : undefined;
+    const origins: unknown[] = Array.isArray(data.origin_country) ? data.origin_country : [];
+    const productions = Array.isArray(data.production_countries) ? data.production_countries : [];
+    const countries = productions.map((country: { iso_3166_1?: string } | null) => country?.iso_3166_1);
+    item.originCountries = [...origins, ...countries].filter((value): value is string => typeof value === "string");
+  }
+  return item;
 }
 
 export async function tmdbMovieDetail(tmdbId: number): Promise<TmdbItem | null> {

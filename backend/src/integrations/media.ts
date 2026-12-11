@@ -9,6 +9,7 @@ import { prisma } from "../db/client.js";
 import { checkJellyfinUserResponse, JellyfinAuthRequired, jellyfinServiceHeaders as jfHeaders, jellyfinUserHeaders } from "./jellyfinUsers.js";
 import { tmdbDetails, tmdbFindByTvdb, tmdbSeason, tmdbTvSeasons, tmdbTvToTvdb } from "./tmdb.js";
 import { request } from "undici";
+import { libraryGroups, type LibraryGroups } from "./libraryGroups.js";
 
 export interface NowPlaying {
   title: string;
@@ -95,7 +96,7 @@ export interface PlaybackReportResult {
   reason?: "jellyfin_user_required" | "jellyfin_auth_required";
 }
 
-export interface LibraryItem {
+export interface LibraryItem extends Partial<LibraryGroups> {
   id: string;
   name: string;
   type: "Movie" | "Series";
@@ -309,27 +310,36 @@ interface JfItem {
   ProviderIds?: Record<string, string>;
   ChildCount?: number;
   DateCreated?: string;
+  Genres?: string[];
+  Tags?: string[];
+  ProductionLocations?: string[];
   UserData?: { Played?: boolean; UnplayedItemCount?: number };
 }
 
-const tmdbDetailCache = new Map<string, { at: number; title: string | null; overview: string | null }>();
+interface TmdbLibraryDetail {
+  title: string | null;
+  overview: string | null;
+  genres: string[];
+  countries: string[];
+  originalLanguage?: string;
+}
+const tmdbDetailCache = new Map<string, { at: number; detail: TmdbLibraryDetail }>();
 const TMDB_DETAIL_TTL = 24 * 60 * 60_000;
 
-async function tmdbLibraryDetail(type: "Movie" | "Series", tmdbId: number | null): Promise<{ title: string | null; overview: string | null } | null> {
+async function tmdbLibraryDetail(type: "Movie" | "Series", tmdbId: number | null): Promise<TmdbLibraryDetail | null> {
   if (!tmdbId || !config.media.tmdb.configured) return null;
   const kind = type === "Movie" ? "movie" : "series";
   const key = `${kind}:${tmdbId}`;
   const cached = tmdbDetailCache.get(key);
-  if (cached && Date.now() - cached.at < TMDB_DETAIL_TTL) return { title: cached.title, overview: cached.overview };
-  const detail = await tmdbDetails(kind, tmdbId).catch(() => null);
-  const title = detail?.title?.trim() || null;
-  const overview = detail?.overview?.trim() || null;
-  if (title || overview) tmdbDetailCache.set(key, { at: Date.now(), title, overview });
-  return { title, overview };
-}
-
-async function tmdbLibraryTitle(type: "Movie" | "Series", tmdbId: number | null): Promise<string | null> {
-  return (await tmdbLibraryDetail(type, tmdbId))?.title ?? null;
+  if (cached && Date.now() - cached.at < TMDB_DETAIL_TTL) return cached.detail;
+  const data = await tmdbDetails(kind, tmdbId, true).catch(() => null);
+  if (!data) return null;
+  const detail = {
+    title: data.title.trim() || null, overview: data.overview.trim() || null,
+    genres: data.genres, countries: data.originCountries ?? [], originalLanguage: data.originalLanguage,
+  };
+  tmdbDetailCache.set(key, { at: Date.now(), detail });
+  return detail;
 }
 
 async function localizedMediaText(
@@ -343,32 +353,42 @@ async function localizedMediaText(
   };
 }
 
+export class JellyfinLibraryDenied extends Error {
+  constructor() { super("У профиля Jellyfin нет доступа к медиатеке"); }
+}
+
 // Каталог библиотеки: все фильмы + все сериалы (сериал — одна плитка, эпизоды
 // видны в drill-down). Movies и Series тащим отдельными запросами через allSettled.
-export async function getLibrary(ctx: MediaUserContext = {}): Promise<LibraryItem[]> {
+export async function getLibrary(ctx: MediaUserContext = {}, { groups = false } = {}): Promise<LibraryItem[]> {
   if (!config.media.jellyfin.configured) return [];
-  const userId = await jellyfinUserId(ctx);
+  if (groups && (!ctx.appUserId || ctx.appUserId === "app-token")) throw new JellyfinAuthRequired();
+  const viewer = groups ? await jellyfinPlaybackContext(ctx) : null;
+  const userId = groups ? viewer?.userId : await jellyfinUserId(ctx);
+  const headers = groups ? playbackHeaders(viewer, ctx) : jfHeaders();
+  const fields = "ProductionYear,ProviderIds,ChildCount,CommunityRating,DateCreated";
   const fetchItems = async (type: "Movie" | "Series"): Promise<LibraryItem[]> => {
     const url = new URL(`${config.media.jellyfin.url}/Items`);
     url.searchParams.set("Recursive", "true");
     url.searchParams.set("IncludeItemTypes", type);
     url.searchParams.set("SortBy", "SortName");
     url.searchParams.set("SortOrder", "Ascending");
-    url.searchParams.set("Fields", "ProductionYear,ProviderIds,ChildCount,CommunityRating,DateCreated");
+    url.searchParams.set("Fields", groups ? fields + ",Genres,Tags,ProductionLocations" : fields);
     if (userId) url.searchParams.set("userId", userId);
-    const res = await fetch(url, { headers: jfHeaders(), signal: AbortSignal.timeout(8_000) });
-    if (!res.ok) throw new Error(`Jellyfin /Items(${type}) responded ${res.status}`);
+    const res = await fetch(url, { headers, redirect: groups ? "error" : "follow", signal: AbortSignal.timeout(8_000) });
+    if (groups) await checkPlaybackResponse(res, viewer, ctx);
+    if (!res.ok) {
+      await res.body?.cancel();
+      if (groups && res.status === 403) throw new JellyfinLibraryDenied();
+      throw new Error(`Jellyfin /Items(${type}) responded ${res.status}`);
+    }
     const body = (await res.json()) as { Items?: JfItem[] };
     return Promise.all((body.Items ?? []).map(async (it) => {
       const tmdbId = Number(it.ProviderIds?.Tmdb) || null;
       const tvdbId = type === "Series" ? Number(it.ProviderIds?.Tvdb) || null : null;
-      const localizedName =
-        await tmdbLibraryTitle(type, tmdbId) ??
-        it.Name ??
-        "—";
+      const detail = await tmdbLibraryDetail(type, tmdbId);
       return {
         id: it.Id,
-        name: localizedName,
+        name: detail?.title ?? it.Name ?? "—",
         type,
         year: it.ProductionYear ?? null,
         rating: it.CommunityRating ?? null,
@@ -378,10 +398,13 @@ export async function getLibrary(ctx: MediaUserContext = {}): Promise<LibraryIte
         played: Boolean(it.UserData?.Played),
         unplayed: type === "Series" ? Number(it.UserData?.UnplayedItemCount ?? 0) : 0,
         addedAt: it.DateCreated ?? null,
+        ...(groups ? libraryGroups({ genres: it.Genres, tags: it.Tags, countries: it.ProductionLocations }, detail) : {}),
       };
     }));
   };
-  const [movies, series] = await Promise.allSettled([fetchItems("Movie"), fetchItems("Series")]);
+  const requests = [fetchItems("Series"), fetchItems("Movie")];
+  if (groups) return (await Promise.all(requests)).flat();
+  const [series, movies] = await Promise.allSettled(requests);
   return [
     ...(series.status === "fulfilled" ? series.value : []),
     ...(movies.status === "fulfilled" ? movies.value : []),
