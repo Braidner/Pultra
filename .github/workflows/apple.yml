@@ -13,16 +13,44 @@ jobs:
   build:
     runs-on: macos-15
     strategy:
+      fail-fast: false
       matrix:
         include:
           - scheme: Pultra
             platform: iOS
+            sdk: iphoneos
           - scheme: PultraTV
             platform: tvOS
+            sdk: appletvos
     steps:
       - uses: actions/checkout@v4
       - name: Build without signing
         run: |
+          xcodebuild -version
           xcodebuild -project apple/Pultra.xcodeproj -scheme "${{ matrix.scheme }}" \
             -destination 'generic/platform=${{ matrix.platform }}' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Package device app
+        env:
+          APP: ${{ matrix.scheme }}
+          SDK: ${{ matrix.sdk }}
+        run: |
+          product="$RUNNER_TEMP/DerivedData/Build/Products/Debug-$SDK/$APP.app"
+          test -x "$product/$APP"
+          xcrun lipo -verify_arch arm64 "$product/$APP"
+          python3 - "$product/Info.plist" <<'PYTHON'
+          import os, plistlib, sys
+          with open(sys.argv[1], "rb") as handle:
+              info = plistlib.load(handle)
+          sdk = os.environ["SDK"]
+          assert info["DTPlatformName"] == sdk, info["DTPlatformName"]
+          assert sorted(info["UIDeviceFamily"]) == {"iphoneos": [1, 2], "appletvos": [3]}[sdk], info["UIDeviceFamily"]
+          PYTHON
+          ditto -c -k --keepParent "$product" "$RUNNER_TEMP/$APP-unsigned.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.scheme }}-unsigned
+          path: ${{ runner.temp }}/${{ matrix.scheme }}-unsigned.zip
+          retention-days: 7
+          if-no-files-found: error
