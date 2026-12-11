@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct PultraTVApp: App {
-    @StateObject private var session = TVSession()
+    @StateObject private var session = PultraSession()
 
     var body: some Scene {
         WindowGroup {
@@ -35,14 +35,14 @@ struct TVBrand: View {
 }
 
 private struct TVSignInScreen: View {
-    @ObservedObject var session: TVSession
+    @ObservedObject var session: PultraSession
     @State private var address: String
     @State private var username = ""
     @State private var password = ""
     @State private var busy = false
     @State private var errorMessage: String?
 
-    init(session: TVSession) {
+    init(session: PultraSession) {
         self.session = session
         _address = State(initialValue: session.lastOrigin)
     }

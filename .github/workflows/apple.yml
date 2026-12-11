@@ -11,15 +11,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - scheme: Pultra
+            runner: macos-26
             platform: iOS
             sdk: iphoneos
           - scheme: PultraTV
+            runner: macos-15
             platform: tvOS
             sdk: appletvos
     steps:

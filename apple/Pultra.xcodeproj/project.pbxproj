@@ -7,47 +7,102 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0D9BE7DB738A37DA665992E1 /* MobileMediaAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E90191719E65BE06419FE0C /* MobileMediaAPI.swift */; };
 		10D34F57FD37A165BB1A3224 /* PultraMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 054D335901F6A3B8F59AF740 /* PultraMobileApp.swift */; };
-		3FE6DEE9232C869D6005115B /* TVSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B491C63FF74BE2CC76529716 /* TVSession.swift */; };
+		1FF09E5DEAFC3CA2BDEE92F8 /* NativeMiniPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FC577E096F2B6DD9BEC27C /* NativeMiniPlayer.swift */; };
+		30FA36F5D0563EEDF68CB220 /* MobileTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1442774F188C6EA2F316762 /* MobileTheme.swift */; };
+		327722B1BB539F5A2BB23525 /* Syne.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 717C4C9154EC81B3C75E0B11 /* Syne.ttf */; };
+		38237DE73A1EB53CA12495B4 /* MobileVideoScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDA73A692DB53FBC354BB8F2 /* MobileVideoScreen.swift */; };
+		4B34C119CEBC0D1B7F18DEBD /* AudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E3FA25D572C7BA17F4AD503 /* AudioPlayer.swift */; };
+		4B7BDE3909563BD8C9728CEA /* PultraSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13927307E70F996AB69DDFF9 /* PultraSession.swift */; };
 		4DF01A93AFB58660E4FDCF03 /* ServerAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051787CCA055520B88D1C74C /* ServerAddress.swift */; };
 		60C66BFA306752C08427F88C /* TVPlayerScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EE1965007FA10E15926E2A9 /* TVPlayerScreen.swift */; };
-		725E1F14DF5FC7E321292CD0 /* TVAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7E0EFA05E0C8F982D573D03 /* TVAPI.swift */; };
-		801483346BDA3520AA60FD59 /* DashboardBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D429E0037A83FD144A0B7A25 /* DashboardBrowser.swift */; };
+		85DFFF00352881D11699775D /* NativeVideoController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58B50FF9EDEEEB30487CBA2 /* NativeVideoController.swift */; };
 		925E9853C2B6DC1B6C442C0C /* PultraTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BE0956B28CAABAEC9ECCCA9 /* PultraTVApp.swift */; };
+		9D3F49039823AB1503623825 /* Syne-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6E041218B01AC58418FC7F2D /* Syne-OFL.txt */; };
+		A5B9BC71C91F9BCEDD9039EB /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 449B05385D9C9BE14D6CC918 /* AppNotifications.swift */; };
+		AC59EE319CE8F4ECB2825072 /* NativeMediaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA36DC6F2CF2314C40BED1E3 /* NativeMediaView.swift */; };
+		B371472B2569B6C238F02B33 /* NativeVideoController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D58B50FF9EDEEEB30487CBA2 /* NativeVideoController.swift */; };
+		B697EC4D890BB416865B50C4 /* Oswald.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 4773C5393171973B9214D277 /* Oswald.ttf */; };
+		BD1499554BE3ACCDCAB383B5 /* AppNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 449B05385D9C9BE14D6CC918 /* AppNotifications.swift */; };
 		BD27975AFFD308BE96A4E7B0 /* MobileAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BBD97DD0C02EE8BC0C2D4372 /* MobileAssets.xcassets */; };
+		CA36B777A7B43521D25D9D84 /* Oswald-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = CFFFDA447E52B8E41960E827 /* Oswald-OFL.txt */; };
+		CB07125ABBCCA30A10EDFBD4 /* PultraAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C5F75ADA34D0AFC0ECF8C3 /* PultraAPI.swift */; };
+		D54AC01C40F9EA5314DFA036 /* NativeMusicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B09A007DBF4ABD52668F19DB /* NativeMusicView.swift */; };
+		D65CA5546E9768385F1EE900 /* MusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DD29C9A5D3B874A7ADDACA /* MusicLibrary.swift */; };
+		DC311272672287C15E2D70A3 /* MobileMediaDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B442FC2DF31562F9BAC62A3 /* MobileMediaDetail.swift */; };
 		DF8969661CB1B5D90EF911E3 /* ServerAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 051787CCA055520B88D1C74C /* ServerAddress.swift */; };
+		E6C1764BC3548305E28ECEEF /* MusicDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344844B298625244468D5450 /* MusicDetails.swift */; };
+		ECDD0018DA428ED828BF4BFC /* PultraSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13927307E70F996AB69DDFF9 /* PultraSession.swift */; };
 		F87F08C02D1C1FA54FF33314 /* TVAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2231CCD57257D663DDADE7B6 /* TVAssets.xcassets */; };
 		FD4AE1F697155F26653B1306 /* TVLibraryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34EF408629A7D0C94F1D9C3F /* TVLibraryScreen.swift */; };
+		FE62B31E156E69A70EBB19A7 /* LegacyWebLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B714E574B56716F98C6FFCAA /* LegacyWebLogin.swift */; };
+		FEFE38E9D2D7951196FC1E70 /* PultraAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C5F75ADA34D0AFC0ECF8C3 /* PultraAPI.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		01FC577E096F2B6DD9BEC27C /* NativeMiniPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMiniPlayer.swift; sourceTree = "<group>"; };
 		029F9C7C5C761791CB573523 /* PultraTV.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PultraTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		051787CCA055520B88D1C74C /* ServerAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerAddress.swift; sourceTree = "<group>"; };
 		054D335901F6A3B8F59AF740 /* PultraMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PultraMobileApp.swift; sourceTree = "<group>"; };
 		0EE1965007FA10E15926E2A9 /* TVPlayerScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVPlayerScreen.swift; sourceTree = "<group>"; };
+		13927307E70F996AB69DDFF9 /* PultraSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PultraSession.swift; sourceTree = "<group>"; };
+		14DD29C9A5D3B874A7ADDACA /* MusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibrary.swift; sourceTree = "<group>"; };
 		2231CCD57257D663DDADE7B6 /* TVAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TVAssets.xcassets; sourceTree = "<group>"; };
+		2E3FA25D572C7BA17F4AD503 /* AudioPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayer.swift; sourceTree = "<group>"; };
+		344844B298625244468D5450 /* MusicDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicDetails.swift; sourceTree = "<group>"; };
 		34EF408629A7D0C94F1D9C3F /* TVLibraryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLibraryScreen.swift; sourceTree = "<group>"; };
+		38C5F75ADA34D0AFC0ECF8C3 /* PultraAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PultraAPI.swift; sourceTree = "<group>"; };
+		449B05385D9C9BE14D6CC918 /* AppNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNotifications.swift; sourceTree = "<group>"; };
+		4773C5393171973B9214D277 /* Oswald.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Oswald.ttf; sourceTree = "<group>"; };
+		4B442FC2DF31562F9BAC62A3 /* MobileMediaDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMediaDetail.swift; sourceTree = "<group>"; };
+		4E90191719E65BE06419FE0C /* MobileMediaAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMediaAPI.swift; sourceTree = "<group>"; };
 		69F3432107791DCBFA3F4216 /* Pultra.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Pultra.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		6E041218B01AC58418FC7F2D /* Syne-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Syne-OFL.txt"; sourceTree = "<group>"; };
+		717C4C9154EC81B3C75E0B11 /* Syne.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Syne.ttf; sourceTree = "<group>"; };
 		8BE0956B28CAABAEC9ECCCA9 /* PultraTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PultraTVApp.swift; sourceTree = "<group>"; };
-		B491C63FF74BE2CC76529716 /* TVSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSession.swift; sourceTree = "<group>"; };
+		AA36DC6F2CF2314C40BED1E3 /* NativeMediaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaView.swift; sourceTree = "<group>"; };
+		B09A007DBF4ABD52668F19DB /* NativeMusicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMusicView.swift; sourceTree = "<group>"; };
+		B714E574B56716F98C6FFCAA /* LegacyWebLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyWebLogin.swift; sourceTree = "<group>"; };
 		BBD97DD0C02EE8BC0C2D4372 /* MobileAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = MobileAssets.xcassets; sourceTree = "<group>"; };
-		D429E0037A83FD144A0B7A25 /* DashboardBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardBrowser.swift; sourceTree = "<group>"; };
-		E7E0EFA05E0C8F982D573D03 /* TVAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAPI.swift; sourceTree = "<group>"; };
+		BDA73A692DB53FBC354BB8F2 /* MobileVideoScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileVideoScreen.swift; sourceTree = "<group>"; };
+		C1442774F188C6EA2F316762 /* MobileTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileTheme.swift; sourceTree = "<group>"; };
+		CFFFDA447E52B8E41960E827 /* Oswald-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Oswald-OFL.txt"; sourceTree = "<group>"; };
+		D58B50FF9EDEEEB30487CBA2 /* NativeVideoController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVideoController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		2F5E20FDB10F767C9405D902 /* iOS */ = {
 			isa = PBXGroup;
 			children = (
-				D429E0037A83FD144A0B7A25 /* DashboardBrowser.swift */,
+				B714E574B56716F98C6FFCAA /* LegacyWebLogin.swift */,
+				C1442774F188C6EA2F316762 /* MobileTheme.swift */,
 				054D335901F6A3B8F59AF740 /* PultraMobileApp.swift */,
+				888EB6F47055C1F01F58851D /* Fonts */,
+				3832CDF4602A650BC9396F44 /* Media */,
+				986F2B74D87E994F4BBA6018 /* Music */,
 			);
 			path = iOS;
+			sourceTree = "<group>";
+		};
+		3832CDF4602A650BC9396F44 /* Media */ = {
+			isa = PBXGroup;
+			children = (
+				4E90191719E65BE06419FE0C /* MobileMediaAPI.swift */,
+				4B442FC2DF31562F9BAC62A3 /* MobileMediaDetail.swift */,
+				BDA73A692DB53FBC354BB8F2 /* MobileVideoScreen.swift */,
+				AA36DC6F2CF2314C40BED1E3 /* NativeMediaView.swift */,
+			);
+			path = Media;
 			sourceTree = "<group>";
 		};
 		463EF146B2B76D36F2408CD2 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				449B05385D9C9BE14D6CC918 /* AppNotifications.swift */,
+				D58B50FF9EDEEEB30487CBA2 /* NativeVideoController.swift */,
+				38C5F75ADA34D0AFC0ECF8C3 /* PultraAPI.swift */,
+				13927307E70F996AB69DDFF9 /* PultraSession.swift */,
 				051787CCA055520B88D1C74C /* ServerAddress.swift */,
 			);
 			path = Shared;
@@ -62,24 +117,38 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		888EB6F47055C1F01F58851D /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				CFFFDA447E52B8E41960E827 /* Oswald-OFL.txt */,
+				4773C5393171973B9214D277 /* Oswald.ttf */,
+				6E041218B01AC58418FC7F2D /* Syne-OFL.txt */,
+				717C4C9154EC81B3C75E0B11 /* Syne.ttf */,
+			);
+			path = Fonts;
+			sourceTree = "<group>";
+		};
+		986F2B74D87E994F4BBA6018 /* Music */ = {
+			isa = PBXGroup;
+			children = (
+				2E3FA25D572C7BA17F4AD503 /* AudioPlayer.swift */,
+				344844B298625244468D5450 /* MusicDetails.swift */,
+				14DD29C9A5D3B874A7ADDACA /* MusicLibrary.swift */,
+				01FC577E096F2B6DD9BEC27C /* NativeMiniPlayer.swift */,
+				B09A007DBF4ABD52668F19DB /* NativeMusicView.swift */,
+			);
+			path = Music;
+			sourceTree = "<group>";
+		};
 		98F34CD7140867BFD439954D = {
 			isa = PBXGroup;
 			children = (
 				2F5E20FDB10F767C9405D902 /* iOS */,
 				D02205E68E920B1FF9FC9AA1 /* Resources */,
 				463EF146B2B76D36F2408CD2 /* Shared */,
-				B9924DB4027B7DAA5106C300 /* TVNetworking */,
 				FE5BCDFBEB2E3B2BAB0EE802 /* tvOS */,
 				827C0E432A72CEE907535FAD /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		B9924DB4027B7DAA5106C300 /* TVNetworking */ = {
-			isa = PBXGroup;
-			children = (
-				E7E0EFA05E0C8F982D573D03 /* TVAPI.swift */,
-			);
-			path = TVNetworking;
 			sourceTree = "<group>";
 		};
 		D02205E68E920B1FF9FC9AA1 /* Resources */ = {
@@ -97,7 +166,6 @@
 				8BE0956B28CAABAEC9ECCCA9 /* PultraTVApp.swift */,
 				34EF408629A7D0C94F1D9C3F /* TVLibraryScreen.swift */,
 				0EE1965007FA10E15926E2A9 /* TVPlayerScreen.swift */,
-				B491C63FF74BE2CC76529716 /* TVSession.swift */,
 			);
 			path = tvOS;
 			sourceTree = "<group>";
@@ -192,6 +260,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				BD27975AFFD308BE96A4E7B0 /* MobileAssets.xcassets in Resources */,
+				CA36B777A7B43521D25D9D84 /* Oswald-OFL.txt in Resources */,
+				B697EC4D890BB416865B50C4 /* Oswald.ttf in Resources */,
+				9D3F49039823AB1503623825 /* Syne-OFL.txt in Resources */,
+				327722B1BB539F5A2BB23525 /* Syne.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -202,12 +274,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A5B9BC71C91F9BCEDD9039EB /* AppNotifications.swift in Sources */,
+				85DFFF00352881D11699775D /* NativeVideoController.swift in Sources */,
+				CB07125ABBCCA30A10EDFBD4 /* PultraAPI.swift in Sources */,
+				ECDD0018DA428ED828BF4BFC /* PultraSession.swift in Sources */,
 				925E9853C2B6DC1B6C442C0C /* PultraTVApp.swift in Sources */,
 				4DF01A93AFB58660E4FDCF03 /* ServerAddress.swift in Sources */,
-				725E1F14DF5FC7E321292CD0 /* TVAPI.swift in Sources */,
 				FD4AE1F697155F26653B1306 /* TVLibraryScreen.swift in Sources */,
 				60C66BFA306752C08427F88C /* TVPlayerScreen.swift in Sources */,
-				3FE6DEE9232C869D6005115B /* TVSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -215,8 +289,22 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				801483346BDA3520AA60FD59 /* DashboardBrowser.swift in Sources */,
+				BD1499554BE3ACCDCAB383B5 /* AppNotifications.swift in Sources */,
+				4B34C119CEBC0D1B7F18DEBD /* AudioPlayer.swift in Sources */,
+				FE62B31E156E69A70EBB19A7 /* LegacyWebLogin.swift in Sources */,
+				0D9BE7DB738A37DA665992E1 /* MobileMediaAPI.swift in Sources */,
+				DC311272672287C15E2D70A3 /* MobileMediaDetail.swift in Sources */,
+				30FA36F5D0563EEDF68CB220 /* MobileTheme.swift in Sources */,
+				38237DE73A1EB53CA12495B4 /* MobileVideoScreen.swift in Sources */,
+				E6C1764BC3548305E28ECEEF /* MusicDetails.swift in Sources */,
+				D65CA5546E9768385F1EE900 /* MusicLibrary.swift in Sources */,
+				AC59EE319CE8F4ECB2825072 /* NativeMediaView.swift in Sources */,
+				1FF09E5DEAFC3CA2BDEE92F8 /* NativeMiniPlayer.swift in Sources */,
+				D54AC01C40F9EA5314DFA036 /* NativeMusicView.swift in Sources */,
+				B371472B2569B6C238F02B33 /* NativeVideoController.swift in Sources */,
+				FEFE38E9D2D7951196FC1E70 /* PultraAPI.swift in Sources */,
 				10D34F57FD37A165BB1A3224 /* PultraMobileApp.swift in Sources */,
+				4B7BDE3909563BD8C9728CEA /* PultraSession.swift in Sources */,
 				DF8969661CB1B5D90EF911E3 /* ServerAddress.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -329,6 +417,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 2;
+				INFOPLIST_FILE = Resources/MobileInfo.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -337,6 +427,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.braidner.pultra;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
@@ -349,6 +440,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 2;
+				INFOPLIST_FILE = Resources/MobileInfo.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -357,6 +450,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.braidner.pultra;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;

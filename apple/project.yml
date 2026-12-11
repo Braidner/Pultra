@@ -21,6 +21,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.braidner.pultra
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: 2
+        INFOPLIST_FILE: Resources/MobileInfo.plist
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -30,7 +33,7 @@ targets:
   PultraTV:
     type: application
     platform: tvOS
-    sources: [Shared, tvOS, TVNetworking, Resources/TVAssets.xcassets]
+    sources: [Shared, tvOS, Resources/TVAssets.xcassets]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.braidner.pultra.tv
