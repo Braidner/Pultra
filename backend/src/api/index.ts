@@ -78,6 +78,7 @@ import {
 } from "../integrations/mediaPreferences.js";
 import { clearPosterCache, getPosterCacheStatus } from "../integrations/posterCache.js";
 import { createJellyfinDownloadTicket } from "./jellyfinDownload.js";
+import { revokeNativeHlsGrants, setNativeHlsCookie } from "./nativeHlsCookie.js";
 import { createNativeHlsUrl } from "./nativeHls.js";
 import {
   assertUserCanDownload,
@@ -649,9 +650,10 @@ apiRouter.get("/media/play/:id", async (req, res) => {
       : undefined;
     const user = mediaUserContext(res);
     const playback = await getPlaybackPath(req.params.id, user, tv);
+    if (playback.linked && playback.url) setNativeHlsCookie(req, res, req.params.id, playback.url);
+    res.setHeader("cache-control", "private, no-store");
     if (!tv && req.query.native === "1" && playback.url && playback.linked && user.appUserId) {
       const nativeUrl = createNativeHlsUrl(playback.url, req.params.id, user.appUserId);
-      res.setHeader("cache-control", "private, no-store");
       return res.json({ ...playback, nativeUrl });
     }
     res.json(playback);
@@ -741,6 +743,8 @@ async function handlePlaybackEvent(
     res.status(502).json({ error: String(e) });
   }
 }
+
+apiRouter.post("/media/playback/logout", revokeNativeHlsGrants);
 
 apiRouter.post("/media/playback/start", (req, res) => {
   void handlePlaybackEvent("start", req, res);

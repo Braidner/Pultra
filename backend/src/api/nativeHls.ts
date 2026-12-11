@@ -1,7 +1,9 @@
 import { createHmac } from "node:crypto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
+import { getActiveUser } from "../auth/users.js";
+import { nativeHlsUser } from "./nativeHlsCookie.js";
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
 import { JellyfinAuthRequired } from "../integrations/jellyfinUsers.js";
@@ -36,7 +38,7 @@ export function createNativeHlsUrl(playbackUrl: string, itemId: string, appUserI
   return `${STREAM_PREFIX}${ticket}/${stream}${url.search}`;
 }
 
-function rewritePlaylist(playlist: string, subpath: string, ticket: string, itemId: string) {
+function rewritePlaylist(playlist: string, subpath: string, streamPrefix: string, itemId: string) {
   const jellyfin = new URL(config.media.jellyfin.url + "/");
   const base = new URL(subpath, jellyfin);
   const rewriteUri = (uri: string) => {
@@ -48,7 +50,11 @@ function rewritePlaylist(playlist: string, subpath: string, ticket: string, item
       throw new Error("Unexpected Jellyfin playlist URI");
     }
     removeUpstreamCredentials(url);
-    return `${STREAM_PREFIX}${ticket}/${path}${url.search}`;
+    // Cookies match paths case-sensitively, including Jellyfin's Videos directory and UUID.
+    const resource = streamPrefix === PROXY_PREFIX
+      ? [...subpath.split("/").slice(0, 2), ...path.split("/").slice(2)].join("/")
+      : path;
+    return `${streamPrefix}${resource}${url.search}`;
   };
   return playlist.split(/\r?\n/).map((line) => {
     if (!line.trim()) return line;
@@ -74,6 +80,27 @@ nativeHlsRouter.get("/:ticket/*", async (req, res) => {
     return res.status(401).end();
   }
 
+  return sendHls(req, res, subpath, itemId, appUserId, `${STREAM_PREFIX}${ticket}/`);
+});
+
+export const cookieHlsRouter = Router();
+
+cookieHlsRouter.get("/*", async (req, res, next) => {
+  // The existing Bearer transport handles web and Android requests.
+  if (req.headers.authorization || !req.headers.cookie) return next("router");
+  const subpath = (req.params as Record<string, string>)[0];
+  const itemId = videoItem(subpath);
+  const appUserId = nativeHlsUser(req.headers.cookie, subpath);
+  if (!itemId || !appUserId) return res.status(401).end();
+  try {
+    const user = await getActiveUser(appUserId);
+    if (!user?.jellyfinUserId || !user.jellyfinAccessToken) return res.status(401).end();
+    return await sendHls(req, res, subpath, itemId, appUserId, PROXY_PREFIX);
+  } catch (error) { next(error); }
+});
+
+async function sendHls(req: Request, res: Response, subpath: string, itemId: string, appUserId: string, streamPrefix: string) {
+  res.setHeader("cache-control", "private, no-store");
   const playlist = /\.m3u8$/i.test(subpath);
   try {
     const query = new URL(req.originalUrl, "http://localhost").searchParams;
@@ -94,7 +121,7 @@ nativeHlsRouter.get("/:ticket/*", async (req, res) => {
       await upstream.body?.cancel();
       return res.end();
     }
-    if (playlist) return res.send(rewritePlaylist(await upstream.text(), subpath, ticket, itemId));
+    if (playlist) return res.send(rewritePlaylist(await upstream.text(), subpath, streamPrefix, itemId));
     const length = upstream.headers.get("content-length");
     if (length && !upstream.headers.get("content-encoding")) res.setHeader("content-length", length);
     await pipeline(Readable.fromWeb(upstream.body), res);
@@ -104,4 +131,4 @@ nativeHlsRouter.get("/:ticket/*", async (req, res) => {
     res.removeHeader("content-length");
     res.status(error instanceof JellyfinAuthRequired ? 403 : 502).end();
   }
-});
+}
