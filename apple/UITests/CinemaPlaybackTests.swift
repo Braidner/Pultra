@@ -51,10 +51,15 @@ final class CinemaPlaybackTests: XCTestCase {
         XCTAssertTrue(controls["media.play"].firstMatch.waitForExistence(timeout: 8))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(result.waitForExistence(timeout: 8))
-        // A searchable navigation bar has its own cancel/back controls. Return with
-        // the standard leading-edge gesture, which also exercises interactive pop.
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
-        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45)))
+        // On iOS 26 the active system search field replaces the Back button with Close.
+        let searchBar = app.navigationBars["Поиск"]
+        let close = searchBar.buttons.matching(NSPredicate(format: "label IN %@", ["Закрыть", "Отменить", "Close", "Cancel"])).firstMatch
+        if close.isHittable { close.tap() }
+        if !hero.exists {
+            let back = searchBar.buttons.firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 8))
+            back.tap()
+        }
         XCTAssertTrue(hero.waitForExistence(timeout: 8))
         app.buttons["media.library"].tap()
         discovery.tap()
