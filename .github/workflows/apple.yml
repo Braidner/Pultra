@@ -1,0 +1,28 @@
+name: Apple apps
+on:
+  pull_request:
+    paths:
+      - "apple/**"
+      - ".github/workflows/apple.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - scheme: Pultra
+            platform: iOS
+          - scheme: PultraTV
+            platform: tvOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build without signing
+        run: |
+          xcodebuild -project apple/Pultra.xcodeproj -scheme "${{ matrix.scheme }}" \
+            -destination 'generic/platform=${{ matrix.platform }}' \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO build
