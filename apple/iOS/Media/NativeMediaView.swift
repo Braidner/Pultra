@@ -1,7 +1,10 @@
 import SwiftUI
 
 private enum MediaCatalogueRoute: Hashable {
-    case library, search, series
+    case library, search, continueWatching
+    case section(MobileLibrarySection)
+    case genres
+    case genre(id: String, name: String)
 }
 
 struct MobileSeasonRoute: Hashable {
@@ -12,11 +15,12 @@ struct MobileSeasonRoute: Hashable {
 struct NativeMediaView: View {
     let api: PultraAPI
 
-    @State private var library: [LibraryTitle]?
+    @State private var library: MobileLibraryIndex?
     @State private var resumes: [MobileResumeItem] = []
     @State private var failure: String?
     @State private var request = UUID()
     @EnvironmentObject private var video: MobileMediaPlayback
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var loadedRevision = -1
 
     var body: some View {
@@ -56,10 +60,21 @@ struct NativeMediaView: View {
                               progressRevision: video.revision, play: { video.item = $0 })
         }
         .navigationDestination(for: MediaCatalogueRoute.self) { route in
-            let items = library ?? []
-            MediaLibraryCatalogue(api: api, titles: route == .series ? items.filter { $0.type == .series } : items,
-                                  heading: route == .series ? "Сериалы" : "Медиатека",
-                                  showSearchOnOpen: route == .search)
+            if let library {
+                switch route {
+                case .library, .search:
+                    MediaLibraryCatalogue(api: api, titles: library.all, showSearchOnOpen: route == .search)
+                case .continueWatching:
+                    MediaContinueCatalogue(api: api, items: resumes, play: { video.item = $0 })
+                case let .section(section):
+                    MediaLibraryCatalogue(api: api, titles: library.sections[section] ?? [], heading: section.heading,
+                                          emptyDescription: emptyDescription(for: section, library: library))
+                case .genres:
+                    MediaGenreDirectory(genres: library.genres, hasGroupMetadata: library.hasGroupMetadata)
+                case let .genre(id, name):
+                    MediaLibraryCatalogue(api: api, titles: library.genresByID[id]?.titles ?? [], heading: name)
+                }
+            }
         }
         .navigationDestination(for: MobileSeasonRoute.self) { route in
             MobileSeasonView(api: api, route: route, resumes: resumes, revision: video.revision)
@@ -70,24 +85,21 @@ struct NativeMediaView: View {
     }
 
     @ViewBuilder
-    private func cinema(library: [LibraryTitle], width: CGFloat) -> some View {
+    private func cinema(library: MobileLibraryIndex, width: CGFloat) -> some View {
         let spotlight = MediaSpotlight(library: library, resume: resumes.first)
         let remaining = resumes.filter { $0.id != spotlight?.resume?.id }
-        let movies = library.filter { $0.type == .movie }
-        let series = library.filter { $0.type == .series }
         LazyVStack(alignment: .leading, spacing: 24) {
             if let spotlight {
                 MediaFeature(api: api, item: spotlight, width: width, play: { video.item = $0 })
             }
-            if !library.isEmpty {
-                posterShelf("В медиатеке", titles: mixedShelf(movies, series), route: .library, width: width)
-            } else {
+            catalogueShortcuts(library, width: width)
+            if library.all.isEmpty {
                 ContentUnavailableView("Медиатека пуста", systemImage: "film",
                     description: Text("Здесь появятся фильмы и сериалы из Jellyfin."))
             }
             if !remaining.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Продолжить просмотр").font(.title3.bold()).padding(.horizontal, 18)
+                    sectionHeading("Продолжить просмотр", count: resumes.count, route: .continueWatching)
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 12) {
                             ForEach(remaining) { item in
@@ -112,38 +124,88 @@ struct NativeMediaView: View {
                     .scrollTargetBehavior(.viewAligned).scrollIndicators(.hidden)
                 }
             }
-            if !movies.isEmpty && !series.isEmpty {
-                posterShelf("Сериалы", titles: Array(series.prefix(12)), route: .series, width: width)
+            ForEach(MobileLibrarySection.allCases, id: \.self) { section in
+                if let titles = library.sections[section], !titles.isEmpty {
+                    posterShelf(section.heading, titles: titles, route: .section(section), width: width)
+                }
             }
+            if !library.genres.isEmpty { genreShelf(library) }
             if let failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 18)
             }
         }.padding(.bottom, 20)
     }
 
-    // The server groups series before movies. Mix the two kinds on the first shelf.
-    private func mixedShelf(_ movies: [LibraryTitle], _ series: [LibraryTitle]) -> [LibraryTitle] {
-        let count = min(max(movies.count, series.count), 12)
-        return (0..<count).flatMap { index in
-            [index < movies.count ? movies[index] : nil, index < series.count ? series[index] : nil].compactMap { $0 }
-        }.prefix(12).map { $0 }
+    private func catalogueShortcuts(_ library: MobileLibraryIndex, width: CGFloat) -> some View {
+        let columns = typeSize.isAccessibilitySize ? 1 : (width >= 1080 ? 6 : (width >= 580 ? 3 : 2))
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns),
+                         alignment: .leading, spacing: 8) {
+            shortcut("Вся медиатека", count: library.all.count, route: .library, expanded: true)
+            shortcut("Жанры", count: library.hasGroupMetadata ? library.genres.count : nil, route: .genres, expanded: true)
+            ForEach([MobileLibrarySection.movies, .series, .animation, .anime], id: \.self) { section in
+                let known = section == .movies || section == .series || library.hasGroupMetadata
+                shortcut(section.heading, count: known ? (library.sections[section]?.count ?? 0) : nil,
+                         route: .section(section), expanded: true)
+            }
+        }.padding(.horizontal, 18)
+    }
+
+    private func shortcut(_ name: String, count: Int?, route: MediaCatalogueRoute, expanded: Bool = false) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 6) {
+                Text(name).font(.subheadline.weight(.medium))
+                if expanded { Spacer(minLength: 0) }
+                if let count { Text(count.formatted()).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+            }
+            .frame(minHeight: 44).padding(.horizontal, 12)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: expanded ? 11 : 22))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func emptyDescription(for section: MobileLibrarySection, library: MobileLibraryIndex) -> String {
+        if !library.hasGroupMetadata && !library.all.isEmpty && (section == .animation || section == .anime) {
+            return "Сервер пока не передал категории медиатеки."
+        }
+        return "В этой подборке пока нет тайтлов."
+    }
+
+    private func genreShelf(_ library: MobileLibraryIndex) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeading("Жанры", count: library.genres.count, route: .genres)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(library.featuredGenres) { genre in
+                        shortcut(genre.name, count: genre.titles.count, route: .genre(id: genre.id, name: genre.name))
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 18, for: .scrollContent)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func sectionHeading(_ name: String, count: Int, route: MediaCatalogueRoute) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 8) {
+                Text(name).font(.title3.bold()).foregroundStyle(.primary)
+                Spacer()
+                Text(count.formatted()).font(.subheadline.monospacedDigit())
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.horizontal, 18)
     }
 
     private func posterShelf(_ heading: String, titles: [LibraryTitle], route: MediaCatalogueRoute, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(heading).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
-                NavigationLink(value: route) {
-                    HStack(spacing: 4) {
-                        Text("Все")
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                    }.font(.subheadline).frame(minHeight: 44)
-                }
-            }.padding(.horizontal, 18)
+            sectionHeading(heading, count: titles.count, route: route)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(titles) { title in
+                    ForEach(titles.prefix(12)) { title in
                         NavigationLink(value: title) {
                             MediaPoster(api: api, title: title).frame(width: min(max(width * 0.33, 112), 185))
                         }.buttonStyle(.plain).accessibilityIdentifier("media.title.\(title.id)")
@@ -160,9 +222,9 @@ struct NativeMediaView: View {
         request = id
         async let continued = api.continueWatching()
         do {
-            let titles = try await api.library()
+            let catalog = try await MobileLibraryIndex.load(using: api)
             guard !Task.isCancelled, request == id else { return }
-            library = titles
+            library = catalog
             loadedRevision = video.revision
             failure = nil
         } catch {
@@ -179,14 +241,14 @@ private struct MediaSpotlight {
     let detail: LibraryTitle?
     let resume: MobileResumeItem?
 
-    init?(library: [LibraryTitle], resume: MobileResumeItem?) {
+    init?(library: MobileLibraryIndex, resume: MobileResumeItem?) {
         self.resume = resume
         if let resume {
             title = resume.title
             let coverID = resume.seriesId ?? resume.id
             artworkID = coverID
-            detail = library.first { $0.id == coverID }
-        } else if let selected = library.first(where: { $0.type == .movie && !$0.played }) ?? library.first {
+            detail = library.byID[coverID]
+        } else if let selected = library.featuredTitle {
             title = selected.name
             artworkID = selected.id
             detail = selected
@@ -358,6 +420,7 @@ private struct MediaLibraryCatalogue: View {
     let titles: [LibraryTitle]
     var heading = "Медиатека"
     var showSearchOnOpen = false
+    var emptyDescription = "В этой подборке пока нет тайтлов."
     @State private var query = ""
     @State private var filter: LibraryTitleKind?
     @State private var searching = false
@@ -383,7 +446,7 @@ private struct MediaLibraryCatalogue: View {
                 }
                 if visible.isEmpty {
                     if !query.isEmpty { ContentUnavailableView.search(text: query) }
-                    else { ContentUnavailableView("Пока пусто", systemImage: "film") }
+                    else { ContentUnavailableView("Пока пусто", systemImage: "film", description: Text(emptyDescription)) }
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 152 : 132),
                                                 spacing: 12, alignment: .top)], alignment: .leading, spacing: 18) {
@@ -406,5 +469,81 @@ private struct MediaLibraryCatalogue: View {
                 searching = true
             }
         }
+    }
+}
+
+
+private struct MediaContinueCatalogue: View {
+    let api: PultraAPI
+    let items: [MobileResumeItem]
+    let play: (MobileVideoSelection) -> Void
+    @State private var query = ""
+
+    private var visible: [MobileResumeItem] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return search.isEmpty ? items : items.filter { $0.title.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        List(visible) { item in
+            Button {
+                play(.init(id: item.id, title: item.title, start: item.positionSeconds ?? 0))
+            } label: {
+                HStack(spacing: 12) {
+                    MediaArtwork(url: api.posterURL(itemID: item.seriesId ?? item.id), symbol: "film", ratio: 2 / 3)
+                        .frame(width: 48).clipShape(RoundedRectangle(cornerRadius: 5))
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.title).multilineTextAlignment(.leading)
+                        MediaProgress(percent: item.positionPct)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "play.circle").accessibilityHidden(true)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+        .overlay {
+            if visible.isEmpty {
+                if !items.isEmpty { ContentUnavailableView.search(text: query) }
+                else { ContentUnavailableView("Пока пусто", systemImage: "play.circle") }
+            }
+        }
+        .scrollContentBackground(.hidden).background(MobileTheme.canvas)
+        .navigationTitle("Продолжить просмотр").navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "Название фильма или серии")
+    }
+}
+
+private struct MediaGenreDirectory: View {
+    let genres: [MobileGenreShelf]
+    let hasGroupMetadata: Bool
+    @State private var query = ""
+
+    private var visible: [MobileGenreShelf] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return search.isEmpty ? genres : genres.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        List(visible) { genre in
+            NavigationLink(value: MediaCatalogueRoute.genre(id: genre.id, name: genre.name)) {
+                HStack {
+                    Text(genre.name)
+                    Spacer()
+                    Text(genre.titles.count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }.padding(.vertical, 5)
+            }
+        }
+        .overlay {
+            if visible.isEmpty {
+                if !genres.isEmpty { ContentUnavailableView.search(text: query) }
+                else {
+                    ContentUnavailableView("Жанры пока не указаны", systemImage: "tag", description:
+                        Text(hasGroupMetadata ? "В медиатеке пока нет тайтлов с жанрами." : "Сервер пока не передал жанры медиатеки."))
+                }
+            }
+        }
+        .scrollContentBackground(.hidden).background(MobileTheme.canvas)
+        .navigationTitle("Жанры").navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "Название жанра")
     }
 }

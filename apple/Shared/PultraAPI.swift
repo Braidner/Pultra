@@ -12,6 +12,21 @@ struct LibraryTitle: Decodable, Identifiable, Hashable {
     let type: LibraryTitleKind
     let year: Int?
     let played: Bool
+    let genres: [String]?
+    let animationKind: String?
+    let addedAt: String?
+
+    init(id: String, name: String, type: LibraryTitleKind, year: Int?, played: Bool,
+         genres: [String]? = nil, animationKind: String? = nil, addedAt: String? = nil) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.year = year
+        self.played = played
+        self.genres = genres
+        self.animationKind = animationKind
+        self.addedAt = addedAt
+    }
 }
 
 struct MediaSeason: Decodable, Identifiable, Hashable {
@@ -104,9 +119,9 @@ struct PultraAPI: Equatable {
         return reply.token
     }
 
-    func library() async throws -> [LibraryTitle] {
-        let (data, _) = try await request("api/media/library")
-        return try decode([LibraryTitle].self, data: data)
+    func library(includeGroups: Bool = false) async throws -> [LibraryTitle] {
+        let query = includeGroups ? [URLQueryItem(name: "groups", value: "1")] : []
+        return try await get("api/media/library", query: query)
     }
 
     func seasons(seriesID: String) async throws -> [MediaSeason] {
@@ -128,7 +143,7 @@ struct PultraAPI: Equatable {
             let mediaSourceId: String?
             let linked: Bool
         }
-        try validateID(itemID)
+        guard let expectedID = Self.canonicalItemID(itemID) else { throw PultraAPIError.invalidID }
         let (data, response) = try await request("api/media/play/\(itemID)", nativeHLS: true)
         let reply = try decode(Reply.self, data: data)
         guard reply.linked else { throw PultraAPIError.jellyfinLinkRequired }
@@ -137,7 +152,7 @@ struct PultraAPI: Equatable {
               server.contains(manifest) else { throw PultraAPIError.unavailablePlayback }
         let components = manifest.pathComponents
         guard components.count >= 7, components[4].lowercased() == "videos",
-              components[5].lowercased() == itemID.lowercased(),
+              Self.canonicalItemID(components[5]) == expectedID,
               manifest.pathExtension.lowercased() == "m3u8" else { throw PultraAPIError.unavailablePlayback }
 
         // Use only the host- and item-scoped HLS grant. AVFoundation carries this cookie on
@@ -245,7 +260,14 @@ struct PultraAPI: Equatable {
     }
 
     func validateID(_ id: String) throws {
-        let pattern = "^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})$"
-        guard id.range(of: pattern, options: .regularExpression) != nil else { throw PultraAPIError.invalidID }
+        guard Self.canonicalItemID(id) != nil else { throw PultraAPIError.invalidID }
+    }
+
+    // Jellyfin's catalog emits a compact UUID; PlaybackInfo can format the same UUID with hyphens.
+    // Only identity comparisons use this value. Cookie paths retain their exact wire spelling.
+    static func canonicalItemID(_ id: String) -> String? {
+        let pattern = #"\A(?:[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})\z"#
+        guard id.range(of: pattern, options: .regularExpression) != nil else { return nil }
+        return id.replacingOccurrences(of: "-", with: "").lowercased()
     }
 }
