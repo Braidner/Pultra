@@ -7,6 +7,7 @@ interface TokenPayload {
   sub?: string;
   role?: string;
   uid?: string;
+  exp?: number;
 }
 
 export async function jwtAuth(req: Request, res: Response, next: NextFunction) {
@@ -26,6 +27,7 @@ export async function jwtAuth(req: Request, res: Response, next: NextFunction) {
     if (payload.uid && !dbUser) {
       return res.status(401).json({ error: "invalid or expired token" });
     }
+    if (dbUser && payload.exp) res.locals.loginExpires = payload.exp * 1000;
     const role = dbUser
       ? isUserRole(dbUser.role) ? dbUser.role : "media"
       : isUserRole(payload.role) ? payload.role : "admin";

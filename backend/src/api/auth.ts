@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
 import { jwtAuth } from "../middleware/jwtAuth.js";
@@ -18,7 +19,7 @@ function issueToken(user: { id: string; username: string; role: string }) {
   return jwt.sign(
     { sub: user.username, uid: user.id, role: user.role },
     config.auth.jwtSecret,
-    { expiresIn: 60 * 60 * 24 * 30 },
+    { expiresIn: 60 * 60 * 24 * 30, jwtid: randomUUID() },
   );
 }
 

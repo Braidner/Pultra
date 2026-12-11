@@ -9,7 +9,7 @@ import { posterRouter } from "./api/poster.js";
 import { attachJellyfinGatewayUpgrade, jellyfinGatewayRouter } from "./api/jellyfinGateway.js";
 import { torrserverStreamRouter } from "./api/torrserverStream.js";
 import { jellyfinDownloadRouter } from "./api/jellyfinDownload.js";
-import { nativeHlsRouter } from "./api/nativeHls.js";
+import { nativeHlsRouter, cookieHlsRouter } from "./api/nativeHls.js";
 import { musicLibraryRouter, musicStreamRouter } from "./api/musicLibrary.js";
 import { jwtAuth } from "./middleware/jwtAuth.js";
 import { mcpRouter } from "./mcp/handler.js";
@@ -52,6 +52,7 @@ app.use("/api/media/torrserver/stream", torrserverStreamRouter);
 // putting the user's JWT into a URL.
 app.use("/api/media/file", jellyfinDownloadRouter);
 app.use("/api/media/hls", nativeHlsRouter);
+app.use("/api/media/jellyfin", cookieHlsRouter);
 app.use("/api/music/stream", musicStreamRouter);
 
 // All other /api routes require valid JWT

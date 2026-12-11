@@ -283,6 +283,10 @@ ssh braidner@hermes.lan 'cd ~/mission-control && docker compose -f docker-compos
     DNS-фильтрации AdGuard (`adguardProtection` → `POST /api/adguard/protection`). Данные
     (контейнеры, adguard) приходят пропсами из `App.tsx`. MCP `get_dns_stats` для Hermes.
 
+## Приложения Apple
+
+Xcode-проект `apple/Pultra.xcodeproj` содержит схемы `Pultra` для iPhone/iPad и `PultraTV` для Apple TV. Минимальная версия ОС — 17. Мобильное приложение открывает дашборд в WKWebView. Нативный клиент tvOS читает медиатеку Pultra и воспроизводит фильмы и эпизоды через AVPlayer. [Подключение и сборка](apple/README.md).
+
 ## Музыка и общая шапка
 
 `/music`, `/music/discovery`, `/music/session` — настоящая фонотека, поиск FLAC через Jackett, очередь qBittorrent и поток исходного файла Jellyfin. Жанры, исполнители и альбомы находятся на витрине; «Сеанс» показывает очередь. Для доступа к аудио нужны привязанный пользователь Jellyfin и его действующий токен. Музыкальные данные и stream URL не кэшируются PWA. Общее меню использует знак из трёх колец, подпись «Pultra / раздел» и вкладки раздела в шапке, включая «Настройки». См. [настройку, импорт плейлистов, REST и MCP](docs/music.md).

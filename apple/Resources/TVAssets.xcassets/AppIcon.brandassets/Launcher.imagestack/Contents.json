@@ -1,0 +1,17 @@
+{
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "layers" : [
+    {
+      "filename" : "Inner.imagestacklayer"
+    },
+    {
+      "filename" : "Outer.imagestacklayer"
+    },
+    {
+      "filename" : "Field.imagestacklayer"
+    }
+  ]
+}
