@@ -14,6 +14,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 90 seconds of synthetic H.264 video and silent AAC, split into 6-second VOD segments.
+tar -xzf apple/test-support/cinema-vod.tar.gz -C "$work"
+python3 apple/test-support/cinema_fixture.py "$work" >"$work/fixture.log" 2>&1 &
+server_pid=$!
+for ((i=0; i<120; i++)); do
+  if [[ -s "$work/port" ]]; then break; fi
+  kill -0 "$server_pid" || exit 1
+  sleep 1
+done
+fixture_port=$(cat "$work/port")
+[[ "$fixture_port" =~ ^[1-9][0-9]*$ ]]
+export TEST_RUNNER_PULTRA_TEST_ORIGIN="http://127.0.0.1:$fixture_port"
+curl --fail --silent --max-time 5 -H 'Authorization: Bearer fixture' "$TEST_RUNNER_PULTRA_TEST_ORIGIN/api/auth/me" >/dev/null
+
 # Pick a supported, installed runtime and an iPhone model that it already supports.
 read -r runtime model < <(xcrun simctl list devices available --json | python3 -c '
 import json, sys
@@ -27,15 +41,6 @@ sys.exit("An installed iOS simulator with an iPhone device is required.")
 ')
 device=$(xcrun simctl create "Pultra cinema test" "$model" "$runtime")
 xcrun simctl boot "$device"
-# 90 seconds of synthetic H.264 video and silent AAC, split into 6-second VOD segments.
-tar -xzf apple/test-support/cinema-vod.tar.gz -C "$work"
-python3 apple/test-support/cinema_fixture.py "$work" >"$work/fixture.log" 2>&1 &
-server_pid=$!
-for ((i=0; i<100; i++)); do
-  [[ ! -s "$work/port" ]] || break
-  sleep 0.1
-done
-export TEST_RUNNER_PULTRA_TEST_ORIGIN="http://127.0.0.1:$(cat "$work/port")"
 xcrun simctl bootstatus "$device" -b
 result_path=${PULTRA_TEST_RESULTS:-"$work/cinema.xcresult"}
 xcodebuild -resultBundlePath "$result_path" -project apple/Pultra.xcodeproj -scheme Pultra -destination "id=$device" \
