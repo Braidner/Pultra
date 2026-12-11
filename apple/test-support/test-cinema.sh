@@ -38,7 +38,8 @@ for ((i=0; i<100; i++)); do
 done
 export TEST_RUNNER_PULTRA_TEST_ORIGIN="http://127.0.0.1:$(cat "$work/port")"
 xcrun simctl bootstatus "$device" -b
-xcodebuild -project apple/Pultra.xcodeproj -scheme Pultra -destination "id=$device" \
+result_path=${PULTRA_TEST_RESULTS:-"$work/cinema.xcresult"}
+xcodebuild -resultBundlePath "$result_path" -project apple/Pultra.xcodeproj -scheme Pultra -destination "id=$device" \
   -parallel-testing-enabled NO -derivedDataPath "$work/build" test
 # Switching Library / Discovery and returning from a pushed detail keeps the home response.
 [[ $(grep -c 'GET /api/media/discover/rails ' "$work/fixture.log") -eq 1 ]]

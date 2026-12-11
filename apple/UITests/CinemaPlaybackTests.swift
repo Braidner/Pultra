@@ -2,7 +2,7 @@ import XCTest
 
 final class CinemaPlaybackTests: XCTestCase {
     @MainActor
-    func testDiscoveryAndContinuousFullscreenPlayback() throws {
+    private func openLibrary() throws -> XCUIApplication {
         continueAfterFailure = false
         let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["PULTRA_TEST_ORIGIN"])
         let app = XCUIApplication()
@@ -10,6 +10,8 @@ final class CinemaPlaybackTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.launch()
         let login = app.textFields["Логин"]
+        let library = app.buttons["media.library"]
+        if library.waitForExistence(timeout: 3) { return app }
         XCTAssertTrue(login.waitForExistence(timeout: 12))
         login.tap()
         login.typeText("tester")
@@ -17,14 +19,26 @@ final class CinemaPlaybackTests: XCTestCase {
         password.tap()
         password.typeText("cinema-test\n")
 
+        XCTAssertTrue(library.waitForExistence(timeout: 15))
+        // Reopen with the persisted login after the system password keyboard closes.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(library.waitForExistence(timeout: 15))
+        return app
+    }
+
+    @MainActor
+    func testDiscoveryNavigation() throws {
+        let app = try openLibrary()
         let discovery = app.buttons["media.discovery"]
-        XCTAssertTrue(discovery.waitForExistence(timeout: 12))
         discovery.tap()
         // SwiftUI links can be represented as a button or a link depending on the OS.
         let controls = app.descendants(matching: .any)
         let hero = controls["discovery.hero.detail"].firstMatch
         XCTAssertTrue(hero.waitForExistence(timeout: 12))
         let search = controls["discovery.search"].firstMatch
+        for _ in 0..<2 where !search.isHittable { app.swipeUp() }
+        XCTAssertTrue(search.isHittable, app.debugDescription)
         search.tap()
         let searchField = app.searchFields.firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 8))
@@ -45,8 +59,13 @@ final class CinemaPlaybackTests: XCTestCase {
         app.buttons["media.library"].tap()
         discovery.tap()
         XCTAssertTrue(hero.waitForExistence(timeout: 8))
-        app.buttons["media.library"].tap()
-        let featured = app.buttons["media.feature.play"]
+    }
+
+    @MainActor
+    func testInlineFullscreenAndSimilarTitles() throws {
+        let app = try openLibrary()
+        let controls = app.descendants(matching: .any)
+        let featured = controls["media.feature.play"].firstMatch
         XCTAssertTrue(featured.waitForExistence(timeout: 12))
         featured.tap()
 
