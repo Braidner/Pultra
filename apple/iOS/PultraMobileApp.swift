@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 @main
 struct PultraMobileApp: App {
+    @UIApplicationDelegateAdaptor(MobileAppDelegate.self) private var appDelegate
     @StateObject private var session = PultraSession()
 
     var body: some Scene {
@@ -14,6 +16,14 @@ struct PultraMobileApp: App {
     }
 }
 
+@MainActor
+private final class MobileAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        MobileOfflineStore.handleBackgroundEvents(identifier: identifier, completion: completionHandler)
+    }
+}
+
 private struct MobileRoot: View {
     @EnvironmentObject private var session: PultraSession
     @AppStorage("pultra.nativeLoginInitialized") private var initialized = false
@@ -22,7 +32,7 @@ private struct MobileRoot: View {
     var body: some View {
         Group {
             if let api = session.api {
-                MobileHome(api: api)
+                MobileHome(api: api).id(api.offlineAccountKey)
             } else if checkingPreviousLogin && !initialized && !session.lastOrigin.isEmpty {
                 ProgressView("Открываем Pultra…")
             } else {
@@ -81,10 +91,18 @@ private struct MobileHome: View {
     @StateObject private var navigation = MobileNavigation()
     @StateObject private var mediaLibrary = MobileLibraryState()
 
+    @StateObject private var downloads: MobileOfflineStore
+
+    init(api: PultraAPI) {
+        self.api = api
+        _downloads = StateObject(wrappedValue: MobileOfflineStore(api: api))
+    }
+
     var body: some View {
         playerTabs
             .environmentObject(audio)
             .environmentObject(navigation)
+            .environmentObject(downloads)
             .onDisappear { audio.stop() }
     }
 

@@ -8,7 +8,9 @@ import sys
 directory = Path(sys.argv[1])
 movie = "1" * 32
 title = "Проверочный фильм"
-hls = f"/api/media/jellyfin/videos/{movie}/"
+offline_movie = "2" * 32
+video_prefix = "/api/media/jellyfin/videos/"
+offline_blocked = False
 discovery = dict(kind="movie", tmdbId=7, title=title, year=2026, overview="Тестовый фильм.")
 library = dict(id=movie, name=title, type="Movie", year=2026, genres=["Драма"], tmdbId=7, played=False)
 
@@ -25,12 +27,17 @@ class API(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def authenticated(self):
-        if self.headers.get("Authorization") == "Bearer fixture":
+        if self.headers.get("Authorization") in {"Bearer fixture", "Bearer offline-fixture"}:
             return True
         self.send_error(401)
         return False
 
     def do_POST(self):
+        global offline_blocked
+        if self.path in {"/test/offline/disable", "/test/offline/enable"}:
+            offline_blocked = self.path.endswith("/disable")
+            self.reply({})
+            return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
         if self.path == "/api/auth/login" and body == dict(username="tester", password="cinema-test"):
             self.reply(dict(token="fixture"))
@@ -42,10 +49,17 @@ class API(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path.startswith(hls):
-            name = path[len(hls):]
+        if offline_blocked and offline_movie in path:
+            self.send_error(503)
+            return
+        parts = path.split("/")
+        if path.startswith(video_prefix) and len(parts) == 7 and parts[5] in {movie, offline_movie}:
+            name = parts[6]
             if self.headers.get("Cookie") != "pultra_hls=fixture":
                 self.send_error(403)
+            elif name == "master.m3u8":
+                self.reply(b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=320x180\nstream.m3u8\n",
+                           "application/vnd.apple.mpegurl")
             elif name in {p.name for p in directory.glob("part*.ts")} | {"stream.m3u8"}:
                 mime = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/MP2T"
                 self.reply((directory / name).read_bytes(), mime)
@@ -57,8 +71,9 @@ class API(BaseHTTPRequestHandler):
             return
         if not self.authenticated():
             return
-        if path == f"/api/media/play/{movie}":
-            self.reply(dict(url=hls + "stream.m3u8", linked=True),
+        if path in {f"/api/media/play/{movie}", f"/api/media/play/{offline_movie}"}:
+            hls = video_prefix + path.rsplit("/", 1)[1] + "/"
+            self.reply(dict(url=hls + "master.m3u8", linked=True),
                        headers={"Set-Cookie": f"pultra_hls=fixture; Path={hls}; HttpOnly"})
             return
         routes = {

@@ -20,8 +20,27 @@ extension View {
     }
 }
 
+struct MobileOfflinePlaybackScreen: View {
+    let video: OfflineVideo
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            MobileInlineVideo(api: nil, selection: .init(id: video.id, title: video.title, start: 0),
+                              kindLabel: video.seriesTitle == nil ? "Фильм" : "Эпизод",
+                              sectionTitle: video.seriesTitle, onStop: { dismiss() }, onEnded: { dismiss() })
+                .aspectRatio(16 / 9, contentMode: .fit)
+        }
+        .navigationTitle(video.seriesTitle ?? video.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+    }
+}
+
 struct MobileInlineVideo: View {
-    let api: PultraAPI
+    /// A saved title can play without a server or a playback session.
+    let api: PultraAPI?
     let selection: MobileVideoSelection
     var kindLabel: String? = nil
     var facts: [String] = []
@@ -36,6 +55,8 @@ struct MobileInlineVideo: View {
 
     @StateObject private var controller = NativeVideoController()
     @EnvironmentObject private var history: MobileMediaPlayback
+    @EnvironmentObject private var downloads: MobileOfflineStore
+    @State private var playingFile: URL?
     @Environment(\.scenePhase) private var scene
     @State private var fullscreen = false
     @State private var openTask: Task<Void, Never>?
@@ -48,7 +69,7 @@ struct MobileInlineVideo: View {
         ZStack {
             Color.black
             if !fullscreen { surface }
-            if let item = controller.playback?.item {
+            if let item = controller.item {
                 Color.clear.allowsHitTesting(false).accessibilityHidden(true)
                     .onReceive(item.publisher(for: \.status)) { status in
                         if status == .failed { streamFailed() }
@@ -57,16 +78,23 @@ struct MobileInlineVideo: View {
                         streamFailed()
                     }
                     .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)) { _ in
+                        controller.reachedEnd()
                         onEnded()
                     }
             }
         }
         .background {
-            VideoFullscreenPresentation(isPresented: $fullscreen, canRotateToFullscreen: controller.playback != nil,
+            VideoFullscreenPresentation(isPresented: $fullscreen, canRotateToFullscreen: controller.item != nil,
                                         content: surface, onDetach: stopSession)
         }
         .onAppear {
-            if openTask == nil && controller.playback == nil && controller.failure == nil { start() }
+            if openTask == nil && controller.item == nil && controller.failure == nil { start() }
+        }
+        .onChange(of: downloads.localURL(for: selection.id)) { old, current in
+            if let old, old == playingFile, current != old {
+                stopSession()
+                controller.failure = LocalVideoError.unavailable.localizedDescription
+            }
         }
         .onChange(of: selection.id) { _, _ in start() }
         .onDisappear {
@@ -105,9 +133,18 @@ struct MobileInlineVideo: View {
         wantsPlayback = true
         openTask = Task {
             do {
-                try await controller.open(api: api, itemID: selection.id, resumeAt: selection.start,
-                                          shouldPlay: { wantsPlayback }) {
-                    if wantsPlayback { try activateAudio() }
+                let id = selection.id
+                if let url = downloads.localURL(for: id) {
+                    playingFile = url
+                    try await controller.openLocal(url, resumeAt: downloads.persistedPosition(for: id),
+                                                   savePosition: { [downloads] seconds in
+                        if downloads.localURL(for: id) == url { downloads.updatePosition(seconds, for: id) }
+                    }, shouldPlay: { wantsPlayback }, willPlay: prepareAudio)
+                } else if let api {
+                    try await controller.open(api: api, itemID: id, resumeAt: selection.start,
+                                              shouldPlay: { wantsPlayback }, willPlay: prepareAudio)
+                } else {
+                    throw LocalVideoError.unavailable
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -115,6 +152,10 @@ struct MobileInlineVideo: View {
                 controller.failure = error.localizedDescription
             }
         }
+    }
+
+    private func prepareAudio() throws {
+        if wantsPlayback { try activateAudio() }
     }
 
     private func activateAudio() throws {
@@ -133,6 +174,7 @@ struct MobileInlineVideo: View {
         lastStatus = .paused
         let hadPlayback = controller.playback != nil
         let report = controller.stop(api: api)
+        playingFile = nil
         if hadPlayback {
             Task { [history] in
                 await report?.value
@@ -152,8 +194,10 @@ struct MobileInlineVideo: View {
     }
 
     private func streamFailed() {
+        let local = playingFile != nil
         stopSession()
-        controller.failure = "Плеер не смог прочитать поток с сервера. Проверьте подключение и повторите."
+        controller.failure = local ? LocalVideoError.unavailable.localizedDescription :
+            "Плеер не смог прочитать поток с сервера. Проверьте подключение и повторите."
     }
 
     private func pause() {
@@ -163,7 +207,7 @@ struct MobileInlineVideo: View {
     }
 
     private func play() {
-        guard controller.playback != nil else { return }
+        guard controller.item != nil else { return }
         do {
             try activateAudio()
             wantsPlayback = true

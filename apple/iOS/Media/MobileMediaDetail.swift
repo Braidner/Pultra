@@ -75,6 +75,11 @@ struct MobileMediaDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     hero(in: viewport.size)
+                    if let selection {
+                        OfflineDownloadButton(video: offlineVideo(for: selection))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, viewport.size.width >= 760 ? 52 : 20)
+                    }
                     MobileTitleAbout(title: title, movie: movie, series: seriesInfo)
                     if failure != nil || loading || title.type == .series {
                         VStack(alignment: .leading, spacing: 12) {
@@ -136,6 +141,18 @@ struct MobileMediaDetail: View {
         }
     }
 
+    private func offlineVideo(for item: MobileVideoSelection) -> OfflineVideo {
+        guard title.type == .series else {
+            return OfflineVideo(id: item.id, title: displayTitle)
+        }
+        if let episode = episodes.first(where: { $0.value.id == item.id }) {
+            return episode.value.offlineVideo(series: displayTitle, season: episode.season)
+        }
+        let prefix = displayTitle + " — "
+        let name = item.title.hasPrefix(prefix) ? String(item.title.dropFirst(prefix.count)) : item.title
+        return OfflineVideo(id: item.id, title: name, seriesTitle: displayTitle)
+    }
+
     @ViewBuilder private var heroActions: some View {
         if let action = watchAction {
             Button {
@@ -146,6 +163,9 @@ struct MobileMediaDetail: View {
             }
             .buttonStyle(MobileDetailPlayButton())
             .accessibilityIdentifier("media.play")
+            if title.type == .series || movie?.hasFile == true {
+                OfflineDownloadButton(video: offlineVideo(for: action.item), iconOnly: true)
+            }
         }
         if movie?.hasFile == false {
             Label("Файл недоступен", systemImage: "exclamationmark.circle")
@@ -254,6 +274,11 @@ private extension MediaSeason {
 }
 
 private extension MediaEpisode {
+    func offlineVideo(series: String, season: Int) -> OfflineVideo {
+        let number = episodeNumber.map { "S\(season)E\($0) · " } ?? ""
+        return OfflineVideo(id: id, title: number + name, seriesTitle: series)
+    }
+
     func playbackTitle(series: String, season: Int) -> String {
         let number = episodeNumber.map { "S\(season)E\($0) " } ?? ""
         return "\(series) — \(number)\(name)"
@@ -284,20 +309,24 @@ struct MobileSeasonView: View {
                     let selection = MobileVideoSelection(
                         id: episode.id, title: episode.playbackTitle(series: route.series.name, season: season.seasonNumber),
                         start: position)
-                    NavigationLink(value: MobilePlayRoute(title: route.series, selection: selection)) {
-                        HStack(spacing: 12) {
-                            if let number = episode.episodeNumber {
-                                Text(String(number)).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 26)
-                            }
-                            Text(episode.name).font(.body.weight(.medium)).multilineTextAlignment(.leading)
-                            Spacer(minLength: 4)
-                            Image(systemName: episode.played ? "checkmark.circle" : "play.circle")
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(episode.played ? "Просмотрено" : "Смотреть")
-                        }.padding(.vertical, 6)
+                    HStack(spacing: 10) {
+                        NavigationLink(value: MobilePlayRoute(title: route.series, selection: selection)) {
+                            HStack(spacing: 12) {
+                                if let number = episode.episodeNumber {
+                                    Text(String(number)).monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 26)
+                                }
+                                Text(episode.name).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                                Spacer(minLength: 4)
+                                Image(systemName: episode.played ? "checkmark.circle" : "play.circle")
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel(episode.played ? "Просмотрено" : "Смотреть")
+                            }.padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.primary)
+                        .accessibilityIdentifier("media.episode.\(episode.id)")
+                        OfflineDownloadButton(video: episode.offlineVideo(series: route.series.name,
+                                                                          season: season.seasonNumber), iconOnly: true)
                     }
-                    .foregroundStyle(.primary)
-                    .accessibilityIdentifier("media.episode.\(episode.id)")
                 }
             } header: {
                 Text(route.series.name).textCase(nil)

@@ -21,8 +21,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.braidner.pultra
-        MARKETING_VERSION: "0.3.1"
-        CURRENT_PROJECT_VERSION: 5
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: 6
         INFOPLIST_FILE: Resources/MobileInfo.plist
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
@@ -30,6 +30,18 @@ targets:
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+  PultraTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Pultra
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.braidner.pultra.tests
+        INFOPLIST_FILE: ""
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Pultra.app/Pultra"
+        BUNDLE_LOADER: "$(TEST_HOST)"
   PultraUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -58,7 +70,7 @@ schemes:
       targets:
         Pultra: all
     test:
-      targets: [PultraUITests]
+      targets: [PultraTests, PultraUITests]
   PultraTV:
     build:
       targets:

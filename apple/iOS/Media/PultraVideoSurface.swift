@@ -58,7 +58,7 @@ struct PultraVideoSurface: View {
             VideoLayer(player: controller.player, fill: fill)
                 .ignoresSafeArea(edges: fullscreen ? .all : [])
                 .allowsHitTesting(false).accessibilityHidden(true)
-            if controller.failure != nil || controller.playback == nil {
+            if controller.failure != nil || controller.item == nil {
                 waiting
             } else {
                 Button {

@@ -45,6 +45,17 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "7AE76562288809E60973A557"
+               BuildableName = "PultraTests.xctest"
+               BlueprintName = "PultraTests"
+               ReferencedContainer = "container:Pultra.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "936B13B7EAA1E5DF19571B9D"
                BuildableName = "PultraUITests.xctest"
                BlueprintName = "PultraUITests"

@@ -28,6 +28,12 @@ extension View {
         .navigationDestination(for: MobileSeasonRoute.self) { route in
             MobileSeasonView(api: api, route: route)
         }
+        .navigationDestination(for: OfflineRoute.self) { route in
+            switch route {
+            case .downloads: MobileDownloadsView()
+            case let .play(video): MobileOfflinePlaybackScreen(video: video)
+            }
+        }
     }
 }
 
@@ -69,6 +75,9 @@ struct NativeMediaView: View {
     var body: some View {
         GeometryReader { geometry in
             ScrollView {
+                if catalogue.library == nil {
+                    OfflineLibraryLink().padding(.horizontal, 18).padding(.top, 14)
+                }
                 if let library = catalogue.library {
                     cinema(library: library, width: geometry.size.width)
                 } else if let failure = catalogue.failure {
@@ -124,7 +133,10 @@ struct NativeMediaView: View {
             if let spotlight {
                 MediaFeature(api: api, item: spotlight, width: width)
             }
-            catalogueShortcuts(library, width: width)
+            VStack(spacing: 8) {
+                OfflineLibraryLink().padding(.horizontal, 18)
+                catalogueShortcuts(library, width: width)
+            }
             if library.all.isEmpty {
                 ContentUnavailableView("Медиатека пуста", systemImage: "film",
                     description: Text("Здесь появятся фильмы и сериалы из Jellyfin."))

@@ -29,7 +29,7 @@ device=$(xcrun simctl create "Pultra cinema test" "$model" "$runtime")
 xcrun simctl boot "$device"
 ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=12 \
   -f lavfi -i sine=frequency=220 -t 90 -c:v libx264 -preset ultrafast -g 24 \
-  -c:a aac -hls_time 2 -hls_list_size 0 -hls_segment_filename "$work/part%03d.ts" "$work/stream.m3u8"
+  -c:a aac -hls_playlist_type vod -hls_time 2 -hls_list_size 0 -hls_segment_filename "$work/part%03d.ts" "$work/stream.m3u8"
 python3 apple/test-support/cinema_fixture.py "$work" >"$work/fixture.log" 2>&1 &
 server_pid=$!
 for ((i=0; i<100; i++)); do
@@ -44,5 +44,6 @@ xcodebuild -resultBundlePath "$result_path" -project apple/Pultra.xcodeproj -sch
 # Switching Library / Discovery and returning from a pushed detail keeps the home response.
 [[ $(grep -c 'GET /api/media/discover/rails ' "$work/fixture.log") -eq 1 ]]
 # Fullscreen and rotation must reuse the original HLS grant.
-[[ $(grep -c 'GET /api/media/play/' "$work/fixture.log") -eq 1 ]]
+[[ $(grep -c 'GET /api/media/play/11111111111111111111111111111111 ' "$work/fixture.log") -eq 1 ]]
+[[ $(grep -c 'GET /api/media/play/22222222222222222222222222222222 ' "$work/fixture.log") -eq 1 ]]
 grep -q 'part[0-9]*.ts HTTP/1.1" 200' "$work/fixture.log"
