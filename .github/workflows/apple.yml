@@ -11,17 +11,18 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ matrix.runner }}
+    # Cross-compile the arm64 device apps on the Intel runner with the iOS 26 SDK.
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     strategy:
       fail-fast: false
       matrix:
         include:
           - scheme: Pultra
-            runner: macos-26
             platform: iOS
             sdk: iphoneos
           - scheme: PultraTV
-            runner: macos-15
             platform: tvOS
             sdk: appletvos
     steps:

@@ -405,3 +405,82 @@ test("concurrent settings saves keep Jellyfin password changes in order", async 
   ]);
   assert.ok(await verifyUserCredentials("concurrent", "second password"));
 });
+
+test("grouped library scopes both bulk requests to the viewer and reuses the normal TMDB detail request", async t => {
+  const id = "library-viewer";
+  const jfId = "jf-library";
+  const viewerToken = "library-viewer-session";
+  await prisma.appUser.create({ data: { id, username: id, passwordHash: "unused",
+    jellyfinUserId: jfId, jellyfinAccessToken: viewerToken } });
+  t.after(() => prisma.appUser.delete({ where: { id } }));
+  const previousTmdbKey = config.media.tmdb.apiKey;
+  config.media.tmdb.apiKey = "fixture-tmdb-key";
+  t.after(() => { config.media.tmdb.apiKey = previousTmdbKey; });
+
+  let expectLegacy = false;
+  let denied = 0;
+  const requests = mockJellyfin(t, req => {
+    const url = new URL(req.url);
+    if (url.hostname === "api.themoviedb.org") {
+      assert.equal(url.pathname, "/3/tv/812312");
+      return Response.json({ id: 812312, name: "Animation fixture", original_language: "ja", origin_country: ["JP"],
+        genres: [{ id: 16, name: "мультфильм" }] });
+    }
+    assert.equal(url.pathname, "/base/Items");
+    assert.equal(url.searchParams.get("userId"), jfId);
+    assert.equal(url.searchParams.get("Fields")?.includes("ProductionLocations"), !expectLegacy);
+    assert.equal(req.headers.get("authorization"), expectLegacy ? serviceHeader : jellyfinUserHeaders(viewerToken, id).Authorization);
+    if (url.searchParams.get("IncludeItemTypes") === "Series") {
+      if (denied) return new Response(null, { status: denied });
+      return Response.json({ Items: [{ Id: "s1", Name: "Series", Genres: [], ProviderIds: { Tmdb: "812312" } }] });
+    }
+    return Response.json({ Items: [{ Id: "m1", Name: "Movie", Genres: ["Comedy", "комедия", "Animation"],
+      Tags: [], ProductionLocations: ["USA"], DateCreated: "2026-01-02" }] });
+  });
+
+  const { apiRouter } = await import("../src/api/index.js");
+  const { jwtAuth } = await import("../src/middleware/jwtAuth.js");
+  const app = express();
+  app.use("/api", jwtAuth, apiRouter);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve())));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const base = `http://127.0.0.1:${addr.port}/api/media/library`;
+  const headers = { Authorization: "Bearer " + jwt.sign({ uid: id, sub: id }, config.auth.jwtSecret) };
+  const grouped = () => httpFetch(base + "?groups=1", { headers });
+  assert.equal((await httpFetch(base + "?groups=1")).status, 401);
+  assert.equal(requests.length, 0);
+  const response = await grouped();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+  const list = await response.json() as Array<Record<string, unknown>>;
+  assert.deepEqual(list.map(x => [x.id, x.genres, x.animationKind]), [
+    ["s1", ["Мультфильм"], "anime"],
+    ["m1", ["Комедия", "Мультфильм"], "animation"],
+  ]);
+  assert.equal(list[0].name, "Animation fixture");
+  assert.equal(list[1].addedAt, "2026-01-02");
+  assert.equal(requests.length, 3); // Two Jellyfin lists plus the pre-existing TMDB title lookup.
+  expectLegacy = true;
+  const legacy = await (await httpFetch(base, { headers })).json() as Array<Record<string, unknown>>;
+  assert.deepEqual(legacy.map(x => x.id), ["s1", "m1"]);
+  assert.ok(legacy.every(x => !("genres" in x) && !("animationKind" in x)));
+  assert.equal(requests.length, 5); // TMDB detail reused from cache.
+  expectLegacy = false;
+
+  denied = 403;
+  assert.equal((await grouped()).status, 403);
+  denied = 401;
+  const expired = await grouped();
+  assert.equal(expired.status, 403);
+  assert.equal((await expired.json() as {reason:string}).reason, "jellyfin_auth_required");
+  assert.equal((await prisma.appUser.findUniqueOrThrow({ where: { id } })).jellyfinAccessToken, null);
+  const before = requests.length;
+  assert.equal((await grouped()).status, 403);
+  const { getLibrary } = await import("../src/integrations/media.js");
+  await assert.rejects(getLibrary({ appUserId: "app-token", allowFallback: true }, { groups: true }), JellyfinAuthRequired);
+  await assert.rejects(getLibrary({ allowFallback: true }, { groups: true }), JellyfinAuthRequired);
+  assert.equal(requests.length, before);
+});

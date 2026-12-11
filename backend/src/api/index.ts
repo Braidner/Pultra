@@ -18,6 +18,7 @@ import { getLlmModels } from "../integrations/llmModels.js";
 import {
   getMedia,
   getLibrary,
+  JellyfinLibraryDenied,
   getSeriesDetail,
   getSeriesPageDetail,
   getMoviePageDetail,
@@ -539,8 +540,12 @@ apiRouter.get("/media/home", async (req, res) => {
 apiRouter.get("/media/library", async (req, res) => {
   if (!config.media.jellyfin.configured) return res.status(503).json({ configured: false });
   try {
-    res.json(await getLibrary(mediaUserContext(res)));
+    const groups = req.query.groups === "1";
+    if (groups) res.set("cache-control", "private, no-store");
+    res.json(await getLibrary(mediaUserContext(res), { groups }));
   } catch (e) {
+    if (e instanceof JellyfinAuthRequired) return sendJellyfinAuthRequired(res, e);
+    if (e instanceof JellyfinLibraryDenied) return res.status(403).json({ error: e.message });
     logRouteError("jellyfin", req, e);
     res.status(502).json({ error: String(e) });
   }
@@ -650,7 +655,9 @@ apiRouter.get("/media/play/:id", async (req, res) => {
       : undefined;
     const user = mediaUserContext(res);
     const playback = await getPlaybackPath(req.params.id, user, tv);
-    if (playback.linked && playback.url) setNativeHlsCookie(req, res, req.params.id, playback.url);
+    if (playback.linked && playback.url) {
+      playback.url = setNativeHlsCookie(req, res, req.params.id, playback.url) ?? playback.url;
+    }
     res.setHeader("cache-control", "private, no-store");
     if (!tv && req.query.native === "1" && playback.url && playback.linked && user.appUserId) {
       const nativeUrl = createNativeHlsUrl(playback.url, req.params.id, user.appUserId);

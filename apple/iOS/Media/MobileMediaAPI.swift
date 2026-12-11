@@ -57,3 +57,90 @@ extension PultraAPI {
         posterURL(itemID: itemID).appending(queryItems: [URLQueryItem(name: "type", value: "Backdrop")])
     }
 }
+
+
+enum MobileLibrarySection: String, CaseIterable, Hashable {
+    case movies, series, animation, anime, recent
+
+    var heading: String {
+        switch self {
+        case .movies: return "Фильмы"
+        case .series: return "Сериалы"
+        case .animation: return "Мультфильмы"
+        case .anime: return "Аниме"
+        case .recent: return "Недавно добавлено"
+        }
+    }
+}
+
+struct MobileGenreShelf: Identifiable {
+    let id: String
+    let name: String
+    var titles: [LibraryTitle]
+}
+
+struct MobileLibraryIndex {
+    let all: [LibraryTitle]
+    let byID: [String: LibraryTitle]
+    let sections: [MobileLibrarySection: [LibraryTitle]]
+    let genres: [MobileGenreShelf]
+    let genresByID: [String: MobileGenreShelf]
+    let featuredGenres: [MobileGenreShelf]
+    let hasGroupMetadata: Bool
+    let featuredTitle: LibraryTitle?
+
+    // Index one library response once. Each screen reads the same membership and ordering.
+    init(_ items: [LibraryTitle]) {
+        var all: [LibraryTitle] = []
+        var byID: [String: LibraryTitle] = [:]
+        var sections: [MobileLibrarySection: [LibraryTitle]] = [:]
+        var byGenre: [String: MobileGenreShelf] = [:]
+        var dated: [(date: Date, title: LibraryTitle)] = []
+        var foundMetadata = false
+        let locale = Locale(identifier: "ru_RU")
+        let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let withoutFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
+        for title in items where byID[title.id] == nil {
+            byID[title.id] = title
+            all.append(title)
+            sections[title.type == .movie ? .movies : .series, default: []].append(title)
+            switch title.animationKind {
+            case "animation": sections[.animation, default: []].append(title)
+            case "anime": sections[.anime, default: []].append(title)
+            default: break
+            }
+            foundMetadata = foundMetadata || title.genres != nil || title.animationKind != nil
+            var seenGenres = Set<String>()
+            for raw in title.genres ?? [] {
+                let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                let id = name.folding(options: [.caseInsensitive, .widthInsensitive], locale: locale)
+                guard !name.isEmpty, seenGenres.insert(id).inserted else { continue }
+                byGenre[id, default: MobileGenreShelf(id: id, name: name, titles: [])].titles.append(title)
+            }
+            if let stamp = title.addedAt,
+               let date = (try? withFraction.parse(stamp)) ?? (try? withoutFraction.parse(stamp)) {
+                dated.append((date, title))
+            }
+        }
+        sections[.recent] = dated.sorted {
+            if $0.date != $1.date { return $0.date > $1.date }
+            return $0.title.id < $1.title.id
+        }.map(\.title)
+        self.all = all
+        self.byID = byID
+        self.sections = sections
+        genresByID = byGenre
+        // Swift's stable sort preserves the alphabetical order when counts are equal.
+        genres = byGenre.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        featuredGenres = Array(genres.sorted { $0.titles.count > $1.titles.count }.prefix(10))
+        hasGroupMetadata = foundMetadata
+        featuredTitle = sections[.movies]?.first(where: { !$0.played }) ?? all.first
+    }
+
+    static func load(using api: PultraAPI) async throws -> Self {
+        let items = try await api.library(includeGroups: true)
+        try Task.checkCancellation()
+        return Self(items)
+    }
+}
