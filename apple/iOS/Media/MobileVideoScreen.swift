@@ -101,7 +101,8 @@ struct MobileInlineVideo: View {
             // A fullscreen presentation keeps its owner alive even if UIKit forwards an appearance transition.
             guard !fullscreen else { return }
             stopSession()
-            onStop()
+            // The Downloads screen already disappears when its navigation route is popped.
+            if api != nil { onStop() }
         }
         .onReceive(controller.player.publisher(for: \.timeControlStatus).removeDuplicates()) { status in
             guard lastStatus != status else { return }
@@ -123,8 +124,9 @@ struct MobileInlineVideo: View {
 
     private var surface: PultraVideoSurface {
         PultraVideoSurface(controller: controller, title: selection.title, kindLabel: kindLabel,
-                           facts: facts, genres: genres, posterURL: posterURL, backdropURL: backdropURL,
-                           sectionTitle: sectionTitle, fullscreen: fullscreen, previous: previous, next: next, togglePlayback: togglePlayback, seek: seek,
+                           facts: facts, genres: genres, posterURL: playingFile == nil ? posterURL : nil,
+                           backdropURL: playingFile == nil ? backdropURL : nil, sectionTitle: sectionTitle,
+                           fullscreen: fullscreen, previous: previous, next: next, togglePlayback: togglePlayback, seek: seek,
                            toggleFullscreen: { fullscreen.toggle() }, stop: close, retry: start)
     }
 

@@ -45,5 +45,5 @@ xcodebuild -resultBundlePath "$result_path" -project apple/Pultra.xcodeproj -sch
 [[ $(grep -c 'GET /api/media/discover/rails ' "$work/fixture.log") -eq 1 ]]
 # Fullscreen and rotation must reuse the original HLS grant.
 [[ $(grep -c 'GET /api/media/play/11111111111111111111111111111111 ' "$work/fixture.log") -eq 1 ]]
-[[ $(grep -c 'GET /api/media/play/22222222222222222222222222222222 ' "$work/fixture.log") -eq 1 ]]
+[[ $(grep -c 'GET /api/media/play/22222222222222222222222222222222?native=1 ' "$work/fixture.log") -eq 1 ]]
 grep -q 'part[0-9]*.ts HTTP/1.1" 200' "$work/fixture.log"

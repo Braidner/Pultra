@@ -1,7 +1,10 @@
 """Disposable loopback Pultra server for the iOS playback regression test."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+import base64
+import hashlib
+import hmac
 import json
 import sys
 
@@ -13,6 +16,18 @@ video_prefix = "/api/media/jellyfin/videos/"
 offline_blocked = False
 discovery = dict(kind="movie", tmdbId=7, title=title, year=2026, overview="Тестовый фильм.")
 library = dict(id=movie, name=title, type="Movie", year=2026, genres=["Драма"], tmdbId=7, played=False)
+
+
+def b64(value):
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
+
+
+def native_path(item):
+    header = b64(b'{"alg":"HS256","typ":"JWT"}')
+    claims = b64(json.dumps({"itemId": item, "sub": "fixture-user"}).encode())
+    payload = header + "." + claims
+    signature = b64(hmac.new(b"test-fixture-only", payload.encode(), hashlib.sha256).digest())
+    return f"/api/media/hls/{payload}.{signature}/Videos/{item}/"
 
 
 class API(BaseHTTPRequestHandler):
@@ -52,17 +67,23 @@ class API(BaseHTTPRequestHandler):
         if offline_blocked and offline_movie in path:
             self.send_error(503)
             return
-        parts = path.split("/")
-        if path.startswith(video_prefix) and len(parts) == 7 and parts[5] in {movie, offline_movie}:
-            name = parts[6]
-            if self.headers.get("Cookie") != "pultra_hls=fixture":
+        credentialed = native_path(offline_movie)
+        cookie_path = video_prefix + movie + "/"
+        if path.startswith(credentialed) or path.startswith(cookie_path):
+            native = path.startswith(credentialed)
+            prefix = credentialed if native else cookie_path
+            name = path[len(prefix):]
+            if self.headers.get("Authorization") or (not native and self.headers.get("Cookie") != "pultra_hls=fixture"):
                 self.send_error(403)
             elif name == "master.m3u8":
-                self.reply(b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=320x180\nstream.m3u8\n",
-                           "application/vnd.apple.mpegurl")
-            elif name in {p.name for p in directory.glob("part*.ts")} | {"stream.m3u8"}:
-                mime = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/MP2T"
-                self.reply((directory / name).read_bytes(), mime)
+                manifest = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=320x180\n" + prefix + "stream.m3u8\n"
+                self.reply(manifest.encode(), "application/vnd.apple.mpegurl")
+            elif name == "stream.m3u8":
+                lines = (directory / name).read_text().splitlines()
+                content = "\n".join(prefix + line if line.endswith(".ts") else line for line in lines)
+                self.reply((content + "\n").encode(), "application/vnd.apple.mpegurl")
+            elif name in {p.name for p in directory.glob("part*.ts")}:
+                self.reply((directory / name).read_bytes(), "video/MP2T")
             else:
                 self.send_error(404)
             return
@@ -73,8 +94,10 @@ class API(BaseHTTPRequestHandler):
             return
         if path in {f"/api/media/play/{movie}", f"/api/media/play/{offline_movie}"}:
             hls = video_prefix + path.rsplit("/", 1)[1] + "/"
-            self.reply(dict(url=hls + "master.m3u8", linked=True),
-                       headers={"Set-Cookie": f"pultra_hls=fixture; Path={hls}; HttpOnly"})
+            grant = dict(url=hls + "master.m3u8", linked=True)
+            if parse_qs(urlsplit(self.path).query).get("native") == ["1"]:
+                grant["nativeUrl"] = native_path(path.rsplit("/", 1)[1]) + "master.m3u8"
+            self.reply(grant, headers={"Set-Cookie": f"pultra_hls=fixture; Path={hls}; HttpOnly"})
             return
         routes = {
             "/api/auth/me": dict(username="tester"),

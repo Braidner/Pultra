@@ -29,25 +29,28 @@ struct OfflineLibraryLink: View {
 }
 
 struct OfflineDownloadButton: View {
+    enum Style { case label, icon, hero }
     let video: OfflineVideo
-    var iconOnly = false
+    var style: Style = .label
     @EnvironmentObject private var downloads: MobileOfflineStore
 
     var body: some View {
+        let entry = downloads.entry(for: video.id)
         Group {
-            switch downloads.entry(for: video.id)?.phase {
+            switch entry?.phase {
             case nil:
                 Button { downloads.start(video) } label: {
-                    buttonLabel(video.seriesTitle == nil ? "Скачать" : "Скачать серию", icon: "arrow.down.to.line")
+                    buttonLabel(video.seriesTitle != nil && style == .label ? "Скачать серию" : "Скачать", icon: "arrow.down.to.line")
                 }
                 .accessibilityLabel("Скачать на устройство: " + video.title)
                 .accessibilityIdentifier("offline.start." + video.id)
             case .downloading:
                 NavigationLink(value: OfflineRoute.downloads) {
-                    let percent = downloads.entry(for: video.id)?.fraction.formatted(.percent) ?? ""
+                    let percent = entry?.fraction.formatted(.percent) ?? ""
                     buttonLabel(percent, icon: "arrow.down.circle")
                 }
                 .accessibilityLabel("Открыть текущие загрузки")
+                .accessibilityValue(entry?.fraction.formatted(.percent) ?? "")
                 .accessibilityIdentifier("offline.downloading." + video.id)
             case .ready:
                 NavigationLink(value: OfflineRoute.downloads) {
@@ -65,17 +68,35 @@ struct OfflineDownloadButton: View {
         }.buttonStyle(.plain)
     }
 
-    private func buttonLabel(_ title: String, icon: String) -> some View {
-        HStack(spacing: 7) {
+    @ViewBuilder private func buttonLabel(_ title: String, icon: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        let label = HStack(spacing: 7) {
             Image(systemName: icon)
-            if !iconOnly { Text(title) }
+            if style != .icon { Text(title) }
         }
         .font(.subheadline.weight(.semibold))
-        .frame(minWidth: iconOnly ? 44 : nil, minHeight: 44)
-        .padding(.horizontal, iconOnly ? 0 : 12)
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.26)) }
-        .contentShape(Rectangle())
+        .padding(.horizontal, style == .icon ? 0 : 10)
+        .padding(.vertical, 6)
+        .frame(minWidth: style == .icon ? 44 : nil, maxWidth: style == .hero ? .infinity : nil, minHeight: 46)
+        .contentShape(shape)
+
+        if style == .hero {
+            #if compiler(>=6.2)
+            if #available(iOS 26, *) {
+                label.glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: shape)
+            } else {
+                label.background(.thinMaterial, in: shape)
+                    .overlay { shape.strokeBorder(.white.opacity(0.2)) }
+            }
+            #else
+            label.background(.thinMaterial, in: shape)
+                .overlay { shape.strokeBorder(.white.opacity(0.2)) }
+            #endif
+        } else {
+            label.overlay { shape.strokeBorder(.white.opacity(0.26)) }
+        }
     }
+
 }
 
 struct MobileDownloadsView: View {

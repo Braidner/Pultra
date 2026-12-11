@@ -7,6 +7,7 @@ struct MobileMediaDetail: View {
     @EnvironmentObject private var video: MobileMediaPlayback
     @EnvironmentObject private var catalogue: MobileLibraryState
     @EnvironmentObject private var navigation: MobileNavigation
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selection: MobileVideoSelection?
     @State private var autoplayPending: Bool
     @State private var movie: MobileMovieDetail?
@@ -56,18 +57,18 @@ struct MobileMediaDetail: View {
               start: resumes.first { $0.id == episode.value.id }?.positionSeconds ?? 0)
     }
 
-    private var watchAction: (label: String, item: MobileVideoSelection)? {
-        if let resume = continuation { return ("Продолжить просмотр", resume.selection) }
+    private var watchAction: (label: String, shortLabel: String, item: MobileVideoSelection)? {
+        if let resume = continuation { return ("Продолжить просмотр", "Продолжить", resume.selection) }
         if title.type == .movie {
             guard movie?.hasFile != false else { return nil }
-            return ("Смотреть", .init(id: movie?.jellyfinId ?? title.id, title: displayTitle, start: 0))
+            return ("Смотреть", "Смотреть", .init(id: movie?.jellyfinId ?? title.id, title: displayTitle, start: 0))
         }
         let queue = episodes
         if let first = queue.first(where: { !$0.value.played }) {
             let verb = queue.contains { $0.value.played } ? "Продолжить" : "Смотреть"
-            return ("\(verb) с \(first.label)", select(first))
+            return ("\(verb) с \(first.label)", verb, select(first))
         }
-        return queue.first.map { ("Смотреть с начала", select($0)) }
+        return queue.first.map { ("Смотреть с начала", "Смотреть", select($0)) }
     }
 
     var body: some View {
@@ -115,11 +116,9 @@ struct MobileMediaDetail: View {
         // The artwork and transport occupy the same rectangle, including when the title wraps.
         return MobileTitleHero(title: displayTitle, kindLabel: kindLabel, facts: facts,
                                overview: movie?.overview ?? seriesInfo?.overview, genres: genres,
-                               posterURL: poster, backdropURL: backdrop, viewport: viewport) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { heroActions }
-                VStack(alignment: .leading, spacing: 8) { heroActions }
-            }
+                               posterURL: poster, backdropURL: backdrop, viewport: viewport,
+                               inLibrary: movie?.hasFile != false) {
+            heroActions(wide: viewport.width >= 760)
         }
         .opacity(selection == nil ? 1 : 0)
         .accessibilityHidden(selection != nil)
@@ -153,32 +152,37 @@ struct MobileMediaDetail: View {
         return OfflineVideo(id: item.id, title: name, seriesTitle: displayTitle)
     }
 
-    @ViewBuilder private var heroActions: some View {
+    @ViewBuilder private func heroActions(wide: Bool) -> some View {
         if let action = watchAction {
-            Button {
-                autoplayPending = false
-                selection = action.item
-            } label: {
-                Label(action.label, systemImage: "play.fill")
+            let target = offlineVideo(for: action.item)
+            let canDownload = title.type == .series || movie?.hasFile == true
+            let stacked = typeSize >= .xxxLarge
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                                 : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+            VStack(alignment: .leading, spacing: 8) {
+                if title.type == .series {
+                    Text(target.title).font(.footnote.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.8)).lineLimit(stacked ? nil : 2)
+                }
+                layout {
+                    Button {
+                        autoplayPending = false
+                        selection = action.item
+                    } label: {
+                        Label(wide ? action.label : action.shortLabel, systemImage: "play.fill")
+                    }
+                    .buttonStyle(MobileDetailPlayButton(expanded: canDownload))
+                    .accessibilityLabel(title.type == .series ? action.label + ", " + target.title : action.label)
+                    .accessibilityIdentifier("media.play")
+                    if canDownload {
+                        OfflineDownloadButton(video: target, style: .hero)
+                    }
+                }
+                .frame(maxWidth: wide ? 400 : 360, alignment: .leading)
             }
-            .buttonStyle(MobileDetailPlayButton())
-            .accessibilityIdentifier("media.play")
-            if title.type == .series || movie?.hasFile == true {
-                OfflineDownloadButton(video: offlineVideo(for: action.item), iconOnly: true)
-            }
-        }
-        if movie?.hasFile == false {
+        } else if movie?.hasFile == false {
             Label("Файл недоступен", systemImage: "exclamationmark.circle")
-                .font(.subheadline)
-        } else {
-            Label {
-                Text("В библиотеке")
-            } icon: {
-                Image(systemName: "checkmark.circle").foregroundStyle(MobileTheme.accent)
-            }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(minHeight: 44)
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.3)) }
+                .font(.subheadline).foregroundStyle(.secondary)
         }
     }
 
@@ -325,7 +329,7 @@ struct MobileSeasonView: View {
                         .buttonStyle(.plain).foregroundStyle(.primary)
                         .accessibilityIdentifier("media.episode.\(episode.id)")
                         OfflineDownloadButton(video: episode.offlineVideo(series: route.series.name,
-                                                                          season: season.seasonNumber), iconOnly: true)
+                                                                          season: season.seasonNumber), style: .icon)
                     }
                 }
             } header: {
@@ -358,6 +362,7 @@ struct MobileTitleHero<Actions: View>: View {
     let posterURL: URL?
     let backdropURL: URL?
     let viewport: CGSize
+    var inLibrary = false
     @ViewBuilder var actions: () -> Actions
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -369,9 +374,15 @@ struct MobileTitleHero<Actions: View>: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: wide ? 36 : 18) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(kindLabel.uppercased())
-                    .font(.caption2.monospaced().weight(.semibold)).tracking(2.4)
-                    .foregroundStyle(.white.opacity(0.69)).padding(.bottom, 8)
+                HStack(spacing: 10) {
+                    Text(kindLabel.uppercased())
+                        .font(.caption2.monospaced().weight(.semibold)).tracking(2.4)
+                    if inLibrary {
+                        Label("В библиотеке", systemImage: "checkmark.circle")
+                            .font(.caption.weight(.medium))
+                    }
+                }
+                .foregroundStyle(.white.opacity(0.76)).padding(.bottom, 8)
                 Text(title)
                     .font(MobileTheme.display(wide ? 68 : 46))
                     .tracking(wide ? -0.68 : -0.46).lineSpacing(-4)
@@ -430,11 +441,14 @@ struct MobileTitleHero<Actions: View>: View {
 }
 
 struct MobileDetailPlayButton: ButtonStyle {
+    var expanded = false
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 7)
         return configuration.label
             .font(.subheadline.weight(.bold)).foregroundStyle(.white)
-            .padding(.horizontal, 22).frame(minHeight: 44)
+            .padding(.horizontal, expanded ? 10 : 22)
+            .padding(.vertical, 6)
+            .frame(maxWidth: expanded ? .infinity : nil, minHeight: 46)
             .background(Color(red: 0.898, green: 0.2, blue: 0.2), in: shape)
             .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.7) }
             .shadow(color: .red.opacity(0.22), radius: 13, y: 7)

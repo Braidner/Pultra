@@ -51,6 +51,45 @@ final class MobileOfflineStore: ObservableObject {
     }
 }
 
+private extension PultraAPI {
+    func offlineAsset(itemID: String) async throws -> AVURLAsset {
+        struct Grant: Decodable { let linked: Bool; let nativeUrl: String? }
+        guard let expected = Self.canonicalItemID(itemID) else { throw PultraAPIError.invalidID }
+        let grant: Grant = try await get("api/media/play/\(itemID)", query: [.init(name: "native", value: "1")])
+        guard grant.linked else { throw PultraAPIError.jellyfinLinkRequired }
+        guard let path = grant.nativeUrl, path.hasPrefix("/api/media/hls/"),
+              let components = URLComponents(string: path), components.fragment == nil,
+              !components.percentEncodedPath.contains("%"), !components.path.contains("\\"),
+              !components.path.contains("//"),
+              let url = URL(string: path, relativeTo: server.url)?.absoluteURL, server.contains(url),
+              url.pathExtension.lowercased() == "m3u8" else { throw PultraAPIError.unavailablePlayback }
+        let parts = components.path.split(separator: "/")
+        let credentials = ["api_key", "apikey", "x-emby-token", "access_token", "authorization"]
+        guard parts.count >= 7, !parts.contains("."), !parts.contains(".."), String(parts[3]) != token,
+              parts[4].lowercased() == "videos", Self.canonicalItemID(String(parts[5])) == expected,
+              ticketItem(parts[3]) == expected,
+              !(components.queryItems ?? []).contains(where: { credentials.contains($0.name.lowercased()) })
+        else { throw PultraAPIError.unavailablePlayback }
+        // The background daemon reopens the manifest independently. The server rewrites every
+        // resource into this same item-scoped grant. Neither an app JWT nor cookies are needed.
+        let limits: AVAssetReferenceRestrictions = [.forbidCrossSiteReference, .forbidRemoteReferenceToLocal]
+        return AVURLAsset(url: url, options: [AVURLAssetReferenceRestrictionsKey: limits.rawValue])
+    }
+
+    // The server verifies the signature on every resource. Here check that the grant describes
+    // the requested title before handing its URL to the system's persistent background service.
+    private func ticketItem(_ ticket: Substring) -> String? {
+        struct Claims: Decodable { let itemId: String }
+        let fields = ticket.split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count == 3, fields.allSatisfy({ !$0.isEmpty }) else { return nil }
+        var payload = fields[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload), let claims = try? JSONDecoder().decode(Claims.self, from: data)
+        else { return nil }
+        return Self.canonicalItemID(claims.itemId)
+    }
+}
+
 // A background session can outlive both its screen and its user's login. Its delegate owns
 // one account's private index. Only a foreground store supplies credentials for a new grant.
 @MainActor
@@ -74,8 +113,12 @@ private final class OfflineDownloads: NSObject, ObservableObject, @preconcurrenc
         guard key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { completion(); return }
         let owner = account(key)
-        owner.backgroundCompletions.append(completion)
         _ = owner.session
+        guard owner.loaded, owner.entries.contains(where: { $0.phase == .downloading }) else {
+            completion()
+            return
+        }
+        owner.backgroundCompletions.append(completion)
     }
 
     @Published private(set) var entries: [OfflineEntry] = []
@@ -92,6 +135,7 @@ private final class OfflineDownloads: NSObject, ObservableObject, @preconcurrenc
         config.isDiscretionary = false
         config.sessionSendsLaunchEvents = true
         config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
         return AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
     }()
 
@@ -176,11 +220,9 @@ private final class OfflineDownloads: NSObject, ObservableObject, @preconcurrenc
         preparation[item.attempt] = Task {
             defer { preparation[item.attempt] = nil }
             do {
-                let playback = try await api.playback(itemID: video.id)
+                let asset = try await api.offlineAsset(itemID: video.id)
                 try Task.checkCancellation()
-                guard let asset = playback.item.asset as? AVURLAsset else { throw PultraAPIError.unavailablePlayback }
                 guard entries.contains(where: { $0.attempt == item.attempt && $0.phase == .downloading }) else { return }
-                // Preserve the server's host- and item-scoped cookie on all child playlists and segments.
                 let config = AVAssetDownloadConfiguration(asset: asset, title: video.title)
                 let task = session.makeAssetDownloadTask(downloadConfiguration: config)
                 task.taskDescription = item.attempt.uuidString
@@ -261,9 +303,14 @@ private final class OfflineDownloads: NSObject, ObservableObject, @preconcurrenc
     // AVFoundation owns this location. Store the path relative to the current app container
     // because iOS may relocate that container after an update. Never move or copy the package.
     private func relativePackage(_ url: URL) -> String? {
+        guard url.isFileURL else { return nil }
+        // nsurlsessiond may return Darwin's /.nofollow/... spelling for this same
+        // sandbox path (including literal percent signs in non-Latin package names).
+        let prefix = "/.nofollow/"
+        let path = url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count - 1)) : url.path
+        let file = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
         let base = container.path + "/"
-        let file = url.standardizedFileURL.resolvingSymlinksInPath()
-        guard url.isFileURL, file.path.hasPrefix(base), file.pathExtension.lowercased() == "movpkg" else { return nil }
+        guard file.path.hasPrefix(base), file.pathExtension.lowercased() == "movpkg" else { return nil }
         return String(file.path.dropFirst(base.count))
     }
 
