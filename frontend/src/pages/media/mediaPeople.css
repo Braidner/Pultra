@@ -1,0 +1,48 @@
+.cast-person-link, .person-film {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  color: var(--ink);
+  line-height: 1.3;
+  text-decoration: none;
+}
+.cast-person-link { flex: 0 0 clamp(104px, 10vw, 145px); }
+.person-portrait {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 9px;
+  aspect-ratio: 2 / 3;
+  background: var(--surface, #242429);
+  color: var(--muted);
+}
+.person-portrait img { width: 100%; height: 100%; object-fit: cover; object-position: center 27%; }
+.person-portrait svg { width: 32%; height: 32%; opacity: .45; stroke-width: 1; }
+.cast-person-name, .person-film strong { margin-top: .65rem; font-weight: 650; }
+.cast-role, .person-film small, .person-film > span:last-child:not(.person-portrait) {
+  margin-top: .25rem; color: var(--muted); font-size: .8rem;
+}
+.cast-person-link:focus-visible, .person-film:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.cast-person-link:hover .cast-person-name, .person-film:hover strong { color: var(--accent); }
+.person-page { max-width: 1240px; margin-inline: auto; padding: 16px clamp(20px, 4vw, 56px) 64px; }
+.person-back { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; color: var(--ink-soft); font-size: .88rem; }
+.person-intro { display: grid; grid-template-columns: clamp(160px, 23vw, 280px) 1fr; gap: clamp(24px, 4vw, 60px); align-items: start; margin-top: 16px; }
+.person-intro h1, .person-page h2 { font-family: "Oswald Variable", var(--font-ui), sans-serif; font-weight: 650; }
+.person-intro h1 { font-size: clamp(2.25rem, 5.2vw, 4.5rem); line-height: 1.08; letter-spacing: -.035em; }
+.person-page h2 { margin-bottom: .8rem; font-size: clamp(1.25rem, 2vw, 1.7rem); }
+.person-facts { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 18px; }
+.person-facts dt { color: var(--muted); font-size: .75rem; }
+.person-facts dd { margin-top: .2rem; font-size: .95rem; }
+.person-bio { margin-top: 26px; }
+.person-bio p { max-width: 72ch; line-height: 1.65; white-space: pre-line; color: var(--ink-soft); }
+.person-bio-short { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.person-bio button { color: var(--accent); font-size: .875rem; font-weight: 650; min-height: 40px; }
+.person-credits { margin-top: 42px; }
+.person-work-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(145px, 41%), 1fr)); gap: 23px 16px; }
+@media (max-width: 620px) {
+  .person-intro { grid-template-columns: minmax(86px, 27%) 1fr; gap: 16px; }
+  .person-intro > div { display: contents; }
+  .person-intro h1 { align-self: end; overflow-wrap: anywhere; }
+  .person-intro .person-facts, .person-bio { grid-column: 1 / -1; margin-top: 0; }
+  .person-film strong, .cast-person-name { font-size: .92rem; }
+}

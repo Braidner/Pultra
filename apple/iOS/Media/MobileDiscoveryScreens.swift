@@ -220,6 +220,7 @@ struct DiscoveryDetailScreen: View {
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                             }.padding(.horizontal, viewport.size.width >= 760 ? 52 : 20)
+                            MobileCastShelf(api: api, source: MediaTitleProvider(item))
                             MobileSimilarTitles(api: api, item: item)
                         }.padding(.bottom, 24)
                     }

@@ -29,6 +29,9 @@ struct MobileMediaHome: View {
             }
         }
         .mobileDiscoveryDestinations(api: api, store: discovery)
+        .navigationDestination(for: MediaCastMember.self) { member in
+            MobilePersonScreen(api: api, member: member)
+        }
         .background(MobileTheme.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

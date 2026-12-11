@@ -93,6 +93,7 @@ struct MobileMediaDetail: View {
                             if title.type == .series { seasonLinks }
                         }.padding(.horizontal, viewport.size.width >= 760 ? 52 : 20)
                     }
+                    MobileCastShelf(api: api, source: MediaTitleProvider(title: title, movie: movie, series: seriesInfo))
                     MobileSimilarTitles(api: api, title: title, movie: movie, series: seriesInfo)
                 }.padding(.bottom, 24)
             }

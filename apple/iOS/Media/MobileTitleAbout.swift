@@ -82,7 +82,7 @@ struct MobileTitleAbout: View {
     }
 }
 
-private struct MediaDetailHeading: View {
+struct MediaDetailHeading: View {
     let title: String
     init(_ title: String) { self.title = title }
 
@@ -96,37 +96,24 @@ private struct MediaDetailHeading: View {
 
 struct MobileSimilarTitles: View {
     let api: PultraAPI
-    private let origin: Provider?
+    private let origin: MediaTitleProvider?
     private let libraryTitle: LibraryTitle?
     @EnvironmentObject private var catalogue: MobileLibraryState
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var loaded: Provider?
+    @State private var loaded: MediaTitleProvider?
     @State private var suggested: [DiscoveryTitle] = []
     @ScaledMetric(relativeTo: .body) private var posterWidth: CGFloat = 126
-
-    private struct Provider: Hashable {
-        let kind: DiscoveryKind
-        let id: Int
-        let idType: String
-    }
 
     init(api: PultraAPI, title: LibraryTitle, movie: MobileMovieDetail?, series: MobileSeriesMetadata?) {
         self.api = api
         libraryTitle = title
-        let kind: DiscoveryKind = title.type == .movie ? .movie : .series
-        if let id = movie?.tmdbId ?? series?.tmdbId ?? title.tmdbId, id > 0 {
-            origin = Provider(kind: kind, id: id, idType: "tmdb")
-        } else if kind == .series, let id = series?.tvdbId ?? title.tvdbId, id > 0 {
-            origin = Provider(kind: kind, id: id, idType: "tvdb")
-        } else {
-            origin = nil
-        }
+        origin = MediaTitleProvider(title: title, movie: movie, series: series)
     }
 
     init(api: PultraAPI, item: DiscoveryTitle) {
         self.api = api
         libraryTitle = nil
-        origin = Provider(kind: item.kind, id: item.tmdbId, idType: "tmdb")
+        origin = MediaTitleProvider(item)
     }
 
     private var genreMatches: [LibraryTitle] {

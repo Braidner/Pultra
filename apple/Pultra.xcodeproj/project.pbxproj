@@ -18,6 +18,7 @@
 		38237DE73A1EB53CA12495B4 /* MobileVideoScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDA73A692DB53FBC354BB8F2 /* MobileVideoScreen.swift */; };
 		3B1ADF48E954F4E95C170854 /* OfflinePlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91F202B0263405E444245A20 /* OfflinePlaybackTests.swift */; };
 		3D38E9E632E77AD82236E4EE /* MobileOfflineIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49EC2F21EE9C49C646BBA8C3 /* MobileOfflineIdentity.swift */; };
+		428D1ADE03135264DFA89941 /* MobileCast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53CE46C6CE62B0F71DD06BF1 /* MobileCast.swift */; };
 		44AC3FB22862ADCBAB289D70 /* MobileMediaHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = D678EA78986542A12C56BC3E /* MobileMediaHome.swift */; };
 		4B34C119CEBC0D1B7F18DEBD /* AudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E3FA25D572C7BA17F4AD503 /* AudioPlayer.swift */; };
 		4B7BDE3909563BD8C9728CEA /* PultraSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13927307E70F996AB69DDFF9 /* PultraSession.swift */; };
@@ -92,6 +93,7 @@
 		4B442FC2DF31562F9BAC62A3 /* MobileMediaDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMediaDetail.swift; sourceTree = "<group>"; };
 		4E90191719E65BE06419FE0C /* MobileMediaAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMediaAPI.swift; sourceTree = "<group>"; };
 		5130E76922FE0B2B538C29DF /* MobileDiscoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDiscoveryView.swift; sourceTree = "<group>"; };
+		53CE46C6CE62B0F71DD06BF1 /* MobileCast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCast.swift; sourceTree = "<group>"; };
 		694DF716AB0AE18EA725FA11 /* MobileDownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDownloadsView.swift; sourceTree = "<group>"; };
 		69F3432107791DCBFA3F4216 /* Pultra.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Pultra.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6E041218B01AC58418FC7F2D /* Syne-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Syne-OFL.txt"; sourceTree = "<group>"; };
@@ -139,6 +141,7 @@
 		3832CDF4602A650BC9396F44 /* Media */ = {
 			isa = PBXGroup;
 			children = (
+				53CE46C6CE62B0F71DD06BF1 /* MobileCast.swift */,
 				C24D8C73E33F2551454B0CC9 /* MobileDiscoveryData.swift */,
 				A5D85EFE350A6337992DB41D /* MobileDiscoveryScreens.swift */,
 				5130E76922FE0B2B538C29DF /* MobileDiscoveryView.swift */,
@@ -426,6 +429,7 @@
 				BD1499554BE3ACCDCAB383B5 /* AppNotifications.swift in Sources */,
 				4B34C119CEBC0D1B7F18DEBD /* AudioPlayer.swift in Sources */,
 				FE62B31E156E69A70EBB19A7 /* LegacyWebLogin.swift in Sources */,
+				428D1ADE03135264DFA89941 /* MobileCast.swift in Sources */,
 				905F29FD8173E8E938FFD404 /* MobileDiscoveryData.swift in Sources */,
 				14DD3E745169D4E91745EB30 /* MobileDiscoveryScreens.swift in Sources */,
 				8857B867274B20ACFE9A59D1 /* MobileDiscoveryView.swift in Sources */,
@@ -642,7 +646,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				INFOPLIST_FILE = Resources/MobileInfo.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -652,7 +656,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.4.1;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.braidner.pultra;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;
@@ -665,7 +669,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				INFOPLIST_FILE = Resources/MobileInfo.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -675,7 +679,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.4.1;
+				MARKETING_VERSION = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = org.braidner.pultra;
 				SDKROOT = iphoneos;
 				SUPPORTS_MACCATALYST = NO;

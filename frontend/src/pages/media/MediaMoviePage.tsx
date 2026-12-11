@@ -1,3 +1,4 @@
+import { MediaCast } from "./MediaPeople.tsx";
 // Детальная страница фильма (/media/movie/:id) — TMDB/Jellyfin detail: шапка с
 // метаданными, встроенный плеер, поиск релизов и rail привязанных раздач.
 
@@ -359,6 +360,7 @@ export function MediaMoviePage({
 				/>
 			</div>
 
+			<MediaCast kind="movie" id={det.tmdbId} />
 			{showPicker && det.tmdbId != null && (
 				<div ref={releasePickerRef} className="scroll-mt-6">
 					<ReleasePicker

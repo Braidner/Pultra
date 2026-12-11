@@ -266,11 +266,17 @@ private struct DiscoveryHero: View {
 struct DiscoveryPosterLink: View {
     let api: PultraAPI
     let item: DiscoveryTitle
+    var character: String? = nil
 
     var body: some View {
         NavigationLink(value: DiscoveryRoute.title(item)) {
-            MediaPosterCard(title: item.title, subtitle: item.catalogueSubtitle, rating: item.rating) {
-                DiscoveryArtwork(api: api, image: item.poster, symbol: item.kind.symbol, ratio: 2 / 3)
+            VStack(alignment: .leading, spacing: 4) {
+                MediaPosterCard(title: item.title, subtitle: item.catalogueSubtitle, rating: item.rating) {
+                    DiscoveryArtwork(api: api, image: item.poster, symbol: item.kind.symbol, ratio: 2 / 3)
+                }
+                if let character, !character.isEmpty {
+                    Text(character).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
         }.buttonStyle(.plain).accessibilityIdentifier("discovery.title." + item.id)
     }

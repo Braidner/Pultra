@@ -78,6 +78,7 @@ import {
   type MediaPreferenceStatus,
 } from "../integrations/mediaPreferences.js";
 import { clearPosterCache, getPosterCacheStatus } from "../integrations/posterCache.js";
+import { mediaPeopleRouter } from "./mediaPeople.js";
 import { createJellyfinDownloadTicket } from "./jellyfinDownload.js";
 import { revokeNativeHlsGrants, setNativeHlsCookie } from "./nativeHlsCookie.js";
 import { createNativeHlsUrl } from "./nativeHls.js";
@@ -163,6 +164,7 @@ apiRouter.use((req, res, next) => {
 
 apiRouter.use("/tasks", tasksRouter);
 apiRouter.use("/music", musicReleasesRouter);
+apiRouter.use("/media", mediaPeopleRouter);
 apiRouter.use("/settings", settingsRouter);
 
 apiRouter.get("/media/quota", async (_req, res) => {

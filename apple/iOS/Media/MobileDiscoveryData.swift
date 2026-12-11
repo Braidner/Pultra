@@ -30,6 +30,30 @@ struct DiscoveryTitle: Codable, Identifiable, Hashable {
     }
 }
 
+struct MediaTitleProvider: Hashable {
+    let kind: DiscoveryKind
+    let id: Int
+    let idType: String
+
+    init?(_ title: DiscoveryTitle) {
+        guard title.tmdbId > 0 else { return nil }
+        kind = title.kind
+        id = title.tmdbId
+        idType = "tmdb"
+    }
+
+    init?(title: LibraryTitle, movie: MobileMovieDetail?, series: MobileSeriesMetadata?) {
+        kind = title.type == .movie ? .movie : .series
+        if let tmdb = movie?.tmdbId ?? series?.tmdbId ?? title.tmdbId, tmdb > 0 {
+            id = tmdb
+            idType = "tmdb"
+        } else if kind == .series, let tvdb = series?.tvdbId ?? title.tvdbId, tvdb > 0 {
+            id = tvdb
+            idType = "tvdb"
+        } else { return nil }
+    }
+}
+
 struct DiscoveryGenre: Decodable, Identifiable, Hashable {
     let id: Int
     let name: String
