@@ -57,3 +57,14 @@ jobs:
           path: ${{ runner.temp }}/${{ matrix.scheme }}-unsigned.zip
           retention-days: 7
           if-no-files-found: error
+
+  cinema:
+    name: iPhone playback
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test inline playback and fullscreen rotation
+        run: |
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          apple/test-support/test-cinema.sh

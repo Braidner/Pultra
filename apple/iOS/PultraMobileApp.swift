@@ -76,8 +76,10 @@ final class MobileNavigation: ObservableObject {
 
 private struct MobileHome: View {
     let api: PultraAPI
+    @Environment(\.horizontalSizeClass) private var contentSizeClass
     @StateObject private var audio = NativeAudioPlayer()
     @StateObject private var navigation = MobileNavigation()
+    @StateObject private var mediaLibrary = MobileLibraryState()
 
     var body: some View {
         playerTabs
@@ -104,11 +106,14 @@ private struct MobileHome: View {
     private func tabs(legacyMini: Bool) -> some View {
         TabView(selection: $navigation.tab) {
             NavigationStack(path: $navigation.mediaPath) {
-                NativeMediaView(api: api)
+                MobileMediaHome(api: api)
+                    .mobileLibraryDetails(api: api)
                     .navigationDestination(for: MobileUtilityRoute.self, destination: utility)
             }
-            .mobileVideoPresentation(api: api)
+            .mobileVideoPresentation()
+            .environmentObject(mediaLibrary)
             .safeAreaInset(edge: .bottom, spacing: 0) { if legacyMini { mini } }
+            .environment(\.horizontalSizeClass, contentSizeClass)
             .tabItem { Label("Медиа", systemImage: "film.stack") }
             .tag(MobileTab.media)
 
@@ -117,9 +122,13 @@ private struct MobileHome: View {
                     .navigationDestination(for: MobileUtilityRoute.self, destination: utility)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { if legacyMini { mini } }
+            .environment(\.horizontalSizeClass, contentSizeClass)
             .tabItem { Label("Музыка", systemImage: "music.note") }
             .tag(MobileTab.music)
         }
+        // iPadOS places a regular-width tab bar at the top. The two sections share
+        // a bottom bar while their contents retain the actual window size class.
+        .environment(\.horizontalSizeClass, .compact)
     }
 
     @ViewBuilder private var mini: some View {

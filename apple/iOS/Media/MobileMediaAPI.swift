@@ -6,9 +6,23 @@ struct MobileResumeItem: Decodable, Identifiable {
     let seriesId: String?
     let positionSeconds: Double?
     let positionPct: Int
+    let year: Int?
+
+    var selection: MobileVideoSelection {
+        MobileVideoSelection(id: id, title: title, start: positionSeconds ?? 0)
+    }
+
+    func parent(in library: MobileLibraryIndex) -> LibraryTitle {
+        let parentID = seriesId ?? id
+        return library.byID[parentID] ?? LibraryTitle(
+            id: parentID, name: title, type: seriesId == nil ? .movie : .series,
+            year: year, played: false
+        )
+    }
 }
 
 struct MobileSeriesMetadata: Decodable {
+    let title: String?
     let overview: String?
     let genres: [String]
     let network: String?
@@ -32,7 +46,7 @@ struct MobileMovieDetail: Decodable {
     }
 }
 
-struct MobileVideoSelection: Identifiable {
+struct MobileVideoSelection: Identifiable, Hashable {
     let id: String
     let title: String
     let start: Double

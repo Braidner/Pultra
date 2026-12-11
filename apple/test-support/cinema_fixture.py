@@ -1,0 +1,85 @@
+"""Disposable loopback Pultra server for the iOS playback regression test."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+import json
+import sys
+
+directory = Path(sys.argv[1])
+movie = "1" * 32
+title = "Проверочный фильм"
+hls = f"/api/media/jellyfin/videos/{movie}/"
+discovery = dict(kind="movie", tmdbId=7, title=title, year=2026, overview="Тестовый фильм.")
+library = dict(id=movie, name=title, type="Movie", year=2026, genres=["Драма"], played=False)
+
+
+class API(BaseHTTPRequestHandler):
+    def reply(self, data, mime="application/json", headers=None):
+        data = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def authenticated(self):
+        if self.headers.get("Authorization") == "Bearer fixture":
+            return True
+        self.send_error(401)
+        return False
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
+        if self.path == "/api/auth/login" and body == dict(username="tester", password="cinema-test"):
+            self.reply(dict(token="fixture"))
+        elif self.authenticated():
+            if self.path.startswith("/api/media/playback/"):
+                self.reply({})
+            else:
+                self.send_error(404)
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path.startswith(hls):
+            name = path[len(hls):]
+            if self.headers.get("Cookie") != "pultra_hls=fixture":
+                self.send_error(403)
+            elif name in {p.name for p in directory.glob("part*.ts")} | {"stream.m3u8"}:
+                mime = "application/vnd.apple.mpegurl" if name.endswith(".m3u8") else "video/MP2T"
+                self.reply((directory / name).read_bytes(), mime)
+            else:
+                self.send_error(404)
+            return
+        if path == "/api/poster":
+            self.send_error(404)
+            return
+        if not self.authenticated():
+            return
+        if path == f"/api/media/play/{movie}":
+            self.reply(dict(url=hls + "stream.m3u8", linked=True),
+                       headers={"Set-Cookie": f"pultra_hls=fixture; Path={hls}; HttpOnly"})
+            return
+        routes = {
+            "/api/auth/me": dict(username="tester"),
+            "/api/media/library": [library],
+            "/api/media/continue": [],
+            "/api/media/preferences": [],
+            "/api/media/discover/because": [],
+            "/api/media/tmdb/search": [discovery],
+            "/api/media/discover/detail/movie/7": dict(jellyfinId=movie, title=title, genres=library["genres"]),
+            "/api/media/discover/rails": dict(configured=True, hero=discovery,
+                                              genres=dict(movie=[], series=[]), rails=[]),
+            f"/api/media/detail/movie/{movie}": dict(jellyfinId=movie, title=title,
+                                                     genres=library["genres"], hasFile=True),
+        }
+        if path in routes:
+            self.reply(routes[path])
+        else:
+            self.send_error(404)
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), API)
+(directory / "port").write_text(str(server.server_port))
+server.serve_forever()

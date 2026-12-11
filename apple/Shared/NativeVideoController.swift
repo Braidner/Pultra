@@ -9,7 +9,7 @@ final class NativeVideoController: ObservableObject {
     private var started = false
     private var timeObserver: Any?
     private var reportTask: Task<Void, Never>?
-    private var pendingProgress = false
+    private var pendingProgress = 0
 
     func open(api: PultraAPI, itemID: String, resumeAt seconds: Double = 0, willPlay: () throws -> Void = {}) async throws {
         failure = nil
@@ -22,7 +22,7 @@ final class NativeVideoController: ObservableObject {
             forInterval: CMTime(seconds: 15, preferredTimescale: 600), queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.started, !self.pendingProgress else { return }
+                guard let self, self.started, self.pendingProgress == 0, self.player.currentItem === result.item else { return }
                 self.send(.progress, api: api)
             }
         }
@@ -40,13 +40,18 @@ final class NativeVideoController: ObservableObject {
         send(.start, api: api)
     }
 
+    func reportProgress(api: PultraAPI) {
+        guard started else { return }
+        send(.progress, api: api)
+    }
+
     @discardableResult
     func stop(api: PultraAPI) -> Task<Void, Never>? {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
+        player.pause()
         if started { send(.stop, api: api) }
         started = false
-        player.pause()
         player.replaceCurrentItem(with: nil)
         playback = nil
         return reportTask
@@ -58,7 +63,7 @@ final class NativeVideoController: ObservableObject {
         let duration = playback.item.duration.seconds
         let paused = player.rate == 0
         let previous = reportTask
-        if event == .progress { pendingProgress = true }
+        if event == .progress { pendingProgress += 1 }
         // Preserve start/progress/stop ordering even when the network is slow.
         reportTask = Task { [weak self] in
             await previous?.value
@@ -66,7 +71,7 @@ final class NativeVideoController: ObservableObject {
                                   position: position.isFinite ? position : 0,
                                   duration: duration.isFinite ? duration : 0,
                                   paused: paused)
-            if event == .progress { self?.pendingProgress = false }
+            if event == .progress { self?.pendingProgress -= 1 }
         }
     }
 }

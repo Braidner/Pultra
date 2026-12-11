@@ -1,0 +1,92 @@
+import XCTest
+
+final class CinemaPlaybackTests: XCTestCase {
+    @MainActor
+    func testDiscoveryAndContinuousFullscreenPlayback() throws {
+        continueAfterFailure = false
+        let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["PULTRA_TEST_ORIGIN"])
+        let app = XCUIApplication()
+        app.launchArguments = ["-pultra.server", origin, "-pultra.nativeLoginInitialized", "YES"]
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let login = app.textFields["Логин"]
+        XCTAssertTrue(login.waitForExistence(timeout: 12))
+        login.tap()
+        login.typeText("tester")
+        let password = app.secureTextFields["Пароль"]
+        password.tap()
+        password.typeText("cinema-test\n")
+
+        let discovery = app.buttons["media.discovery"]
+        XCTAssertTrue(discovery.waitForExistence(timeout: 12))
+        discovery.tap()
+        // SwiftUI links can be represented as a button or a link depending on the OS.
+        let controls = app.descendants(matching: .any)
+        let hero = controls["discovery.hero.detail"].firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout: 12))
+        let search = controls["discovery.search"].firstMatch
+        search.tap()
+        let searchField = app.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 8))
+        searchField.tap()
+        searchField.typeText("Matrix")
+        let result = controls["discovery.title.movie:7"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        result.tap()
+        XCTAssertTrue(controls["discovery.preference"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(controls["media.play"].firstMatch.waitForExistence(timeout: 8))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        // A searchable navigation bar has its own cancel/back controls. Return with
+        // the standard leading-edge gesture, which also exercises interactive pop.
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45)))
+        XCTAssertTrue(hero.waitForExistence(timeout: 8))
+        app.buttons["media.library"].tap()
+        discovery.tap()
+        XCTAssertTrue(hero.waitForExistence(timeout: 8))
+        app.buttons["media.library"].tap()
+        let featured = app.buttons["media.feature.play"]
+        XCTAssertTrue(featured.waitForExistence(timeout: 12))
+        featured.tap()
+
+        let play = app.buttons["video.playPause"]
+        let full = app.buttons["video.fullscreen"]
+        let surface = app.buttons["video.surface"]
+        func reveal() {
+            if !full.isHittable { surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap() }
+        }
+        func awaitLabel(_ element: XCUIElement, _ label: String) -> Bool {
+            let match = NSPredicate(format: "exists == true AND label == %@", label)
+            return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: match, object: element)], timeout: 12) == .completed
+        }
+        XCTAssertTrue(surface.waitForExistence(timeout: 12))
+        reveal()
+        XCTAssertTrue(awaitLabel(play, "Пауза"))
+        play.tap()
+        XCTAssertTrue(awaitLabel(play, "Воспроизвести"))
+        app.buttons["video.seekForward"].tap()
+        let timeline = app.sliders["video.timeline"]
+        let position = NSPredicate(format: "value MATCHES %@", #"0:(1[5-9]|[2-5][0-9]) из .+"#)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: position, object: timeline)], timeout: 8), .completed)
+        let pausedAt = try XCTUnwrap(timeline.value as? String)
+
+        func awaitOrientation(landscape: Bool) -> Bool {
+            let geometry = NSPredicate { _, _ in (app.frame.width > app.frame.height) == landscape }
+            return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: geometry, object: nil)], timeout: 8) == .completed
+        }
+
+        full.tap()
+        XCTAssertTrue(awaitLabel(full, "Свернуть плеер"))
+        XCTAssertTrue(awaitOrientation(landscape: true))
+        XCTAssertEqual(timeline.value as? String, pausedAt)
+        XCTAssertEqual(play.label, "Воспроизвести")
+        full.tap()
+        XCTAssertTrue(awaitLabel(full, "Во весь экран"))
+        XCTAssertTrue(awaitOrientation(landscape: false))
+        XCTAssertEqual(timeline.value as? String, pausedAt)
+
+        app.buttons["video.stop"].tap()
+        XCTAssertTrue(app.buttons["media.play"].waitForExistence(timeout: 8))
+    }
+}
