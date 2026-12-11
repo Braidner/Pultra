@@ -1,8 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Request, Response } from "express";
-import { videoProxyItem } from "../integrations/media.js";
+import { hlsResourceId, PROXY_PREFIX, publicManifest } from "./nativeHlsPath.js";
 
-const prefix = "/api/media/jellyfin/";
 const cookieName = "pultra_hls";
 const maxAgeMs = 6 * 60 * 60_000;
 const grants = new Map<string, { userId: string; login: string; itemId: string; expires: number }>();
@@ -34,25 +33,26 @@ export function setNativeHlsCookie(req: Request, res: Response, itemId: string, 
   const userId: string | undefined = res.locals.user?.id;
   const loginExpires: number | undefined = res.locals.loginExpires;
   const now = Date.now();
-  if (!userId || !loginExpires || loginExpires <= now || !playbackURL.startsWith(prefix)) return;
+  if (!userId || !loginExpires || loginExpires <= now) return;
   const login = bearerFingerprint(req);
   if ((revokedLogins.get(login) ?? 0) > now) return;
-  const path = playbackURL.slice(prefix.length).split("?")[0];
-  if (videoProxyItem(path)?.toLowerCase() !== itemId.toLowerCase()) return;
+  const manifest = publicManifest(playbackURL, itemId);
+  if (!manifest) return;
   const ttl = Math.min(maxAgeMs, loginExpires - now);
   for (const [key, grant] of grants) if (grant.expires <= now) grants.delete(key);
   if (grants.size >= 4096) grants.delete(grants.keys().next().value!);
   const token = randomBytes(32).toString("hex");
-  grants.set(token, { userId, login, itemId: itemId.toLowerCase(), expires: now + ttl });
+  grants.set(token, { userId, login, itemId: manifest.id, expires: now + ttl });
   res.cookie(cookieName, token, {
-    path: prefix + path.split("/").slice(0, 2).join("/") + "/",
+    path: PROXY_PREFIX + manifest.directory,
     httpOnly: true, sameSite: "strict", secure: req.secure || req.get("x-forwarded-proto") === "https",
     maxAge: ttl,
   });
+  return PROXY_PREFIX + manifest.resource;
 }
 
 export function nativeHlsUser(cookie: string, path: string, now = Date.now()): string | undefined {
-  const itemId = videoProxyItem(path)?.toLowerCase();
+  const itemId = hlsResourceId(path);
   if (!itemId) return;
   for (const field of cookie.split(";")) {
     const [name, token] = field.trim().split("=");

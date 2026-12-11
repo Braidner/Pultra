@@ -7,35 +7,20 @@ import { nativeHlsUser } from "./nativeHlsCookie.js";
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
 import { JellyfinAuthRequired } from "../integrations/jellyfinUsers.js";
-import { jellyfinProxy, videoProxyItem } from "../integrations/media.js";
+import { jellyfinProxy } from "../integrations/media.js";
+import { hlsItemId, hlsResourceId, PROXY_PREFIX, publicManifest, removeUpstreamCredentials } from "./nativeHlsPath.js";
 
-const PROXY_PREFIX = "/api/media/jellyfin/";
 const STREAM_PREFIX = "/api/media/hls/";
 const signingKey = createHmac("sha256", config.auth.jwtSecret).update("pultra-native-hls").digest();
 
-function videoItem(path: string) {
-  return /\.(?:m3u8|ts|mp4|m4s|vtt|aac|mp3|jpg|jpeg|webp)$/i.test(path)
-    ? videoProxyItem(path)?.toLowerCase()
-    : undefined;
-}
-
-function removeUpstreamCredentials(url: URL) {
-  for (const name of [...url.searchParams.keys()]) {
-    if (/^(api_key|apikey|x-emby-token|access_token)$/i.test(name)) url.searchParams.delete(name);
-  }
-}
-
 export function createNativeHlsUrl(playbackUrl: string, itemId: string, appUserId: string) {
-  if (!playbackUrl.startsWith(PROXY_PREFIX)) return undefined;
-  const url = new URL(playbackUrl, "http://localhost");
-  const stream = url.pathname.slice(PROXY_PREFIX.length);
-  if (!appUserId || videoItem(stream) !== itemId.toLowerCase()) return undefined;
-  removeUpstreamCredentials(url);
+  const manifest = publicManifest(playbackUrl, itemId);
+  if (!appUserId || !manifest) return;
   // This credential can only stream one title. The app and Jellyfin tokens stay off the URL.
-  const ticket = jwt.sign({ itemId: itemId.toLowerCase() }, signingKey, {
+  const ticket = jwt.sign({ itemId: manifest.id }, signingKey, {
     algorithm: "HS256", subject: appUserId, expiresIn: "8h",
   });
-  return `${STREAM_PREFIX}${ticket}/${stream}${url.search}`;
+  return `${STREAM_PREFIX}${ticket}/${manifest.resource}`;
 }
 
 function rewritePlaylist(playlist: string, subpath: string, streamPrefix: string, itemId: string) {
@@ -46,14 +31,12 @@ function rewritePlaylist(playlist: string, subpath: string, streamPrefix: string
     const path = url.pathname.startsWith(jellyfin.pathname)
       ? url.pathname.slice(jellyfin.pathname.length)
       : url.pathname.slice(1);
-    if (url.origin !== jellyfin.origin || videoItem(path) !== itemId) {
+    if (url.origin !== jellyfin.origin || hlsResourceId(path) !== itemId) {
       throw new Error("Unexpected Jellyfin playlist URI");
     }
     removeUpstreamCredentials(url);
-    // Cookies match paths case-sensitively, including Jellyfin's Videos directory and UUID.
-    const resource = streamPrefix === PROXY_PREFIX
-      ? [...subpath.split("/").slice(0, 2), ...path.split("/").slice(2)].join("/")
-      : path;
+    // Keep every URI under the exact public directory, including case and UUID punctuation.
+    const resource = [...subpath.split("/").slice(0, 2), ...path.split("/").slice(2)].join("/");
     return `${streamPrefix}${resource}${url.search}`;
   };
   return playlist.split(/\r?\n/).map((line) => {
@@ -68,11 +51,11 @@ export const nativeHlsRouter = Router();
 nativeHlsRouter.get("/:ticket/*", async (req, res) => {
   res.setHeader("cache-control", "private, no-store");
   const { ticket, 0: subpath } = req.params as Record<string, string>;
-  const itemId = videoItem(subpath);
+  const itemId = hlsResourceId(subpath);
   let appUserId: string;
   try {
     const payload = jwt.verify(ticket, signingKey, { algorithms: ["HS256"] });
-    if (!itemId || typeof payload === "string" || payload.itemId !== itemId || !payload.sub) {
+    if (!itemId || typeof payload === "string" || hlsItemId(payload.itemId) !== itemId || !payload.sub) {
       return res.status(401).end();
     }
     appUserId = payload.sub;
@@ -89,7 +72,7 @@ cookieHlsRouter.get("/*", async (req, res, next) => {
   // The existing Bearer transport handles web and Android requests.
   if (req.headers.authorization || !req.headers.cookie) return next("router");
   const subpath = (req.params as Record<string, string>)[0];
-  const itemId = videoItem(subpath);
+  const itemId = hlsResourceId(subpath);
   const appUserId = nativeHlsUser(req.headers.cookie, subpath);
   if (!itemId || !appUserId) return res.status(401).end();
   try {

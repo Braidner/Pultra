@@ -15,7 +15,8 @@ async function listen(server: Server) {
 }
 
 test("native HLS serves the selected user's playlists and segments with an item-scoped grant", async t => {
-  const itemId = "1".repeat(32);
+  const itemId = "abcdef1234564abc8def123456789abc";
+  const upstreamId = "ABCDEF12-3456-4ABC-8DEF-123456789ABC";
   const otherId = "2".repeat(32);
   const prefix = `/Videos/${itemId}/`;
   const tempDir = mkdtempSync(path.join(tmpdir(), "pultra-native-hls-"));
@@ -29,6 +30,7 @@ test("native HLS serves the selected user's playlists and segments with an item-
   execFileSync("sqlite3", [db], { input: sql });
 
   const upstreamRequests: string[] = [];
+  let variantURI = `/videos/${upstreamId.toLowerCase()}/main.m3u8`;
   const upstream = createServer((req, res) => {
     const url = new URL(req.url!, "http://fixture");
     upstreamRequests.push(url.pathname);
@@ -39,13 +41,13 @@ test("native HLS serves the selected user's playlists and segments with an item-
     }
     if (url.pathname === `/Items/${itemId}/PlaybackInfo` && req.method === "POST") {
       return res.end(JSON.stringify({ MediaSources: [{ Id: itemId,
-        TranscodingUrl: prefix + "master.m3u8?api_key=fixture-upstream" }] }));
+        TranscodingUrl: `/Videos/${upstreamId}/master.m3u8?api_key=fixture-upstream` }] }));
     }
     if (url.pathname === `/Items/${itemId}`) {
       return res.end(JSON.stringify({ MediaType: "Video", PlayAccess: "Full" }));
     }
     if (url.pathname === prefix + "master.m3u8" || url.pathname === prefix + "main.m3u8") {
-      const next = url.pathname.endsWith("master.m3u8") ? prefix.toLowerCase() + "main.m3u8" : "0.ts";
+      const next = url.pathname.endsWith("master.m3u8") ? variantURI : "0.ts";
       return res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" })
         .end("#EXTM3U\n" + next + "?api_key=fixture-upstream\n");
     }
@@ -89,16 +91,25 @@ test("native HLS serves the selected user's playlists and segments with an item-
   const legacy = await fetch(playURL, { headers: { authorization: "Bearer " + token } });
   assert.equal(legacy.status, 200);
   assert.equal(legacy.headers.has("set-cookie"), false);
+  assert.equal(new URL((await legacy.json()).url, origin).pathname, `/api/media/jellyfin/Videos/${upstreamId}/master.m3u8`);
   const safari = await fetch(playURL + "?native=1", { headers: { authorization: "Bearer " + token } });
   assert.equal(safari.headers.has("set-cookie"), false);
   const safariURL = (await safari.json()).nativeUrl;
   assert.ok(safariURL.startsWith("/api/media/hls/"));
   const safariManifest = await fetch(origin + safariURL);
   assert.equal(safariManifest.status, 200);
-  assert.match(await safariManifest.text(), /\/api\/media\/hls\/.+\/main\.m3u8/);
+  const safariVariant = (await safariManifest.text()).split("\n")[1];
+  assert.ok(safariVariant.endsWith(prefix + "main.m3u8"));
+  const safariSegment = (await (await fetch(origin + safariVariant)).text()).split("\n")[1];
+  assert.ok(safariSegment.endsWith(prefix + "0.ts"));
+  const safariRange = await fetch(origin + safariSegment, { headers: { range: "bytes=0-2" } });
+  assert.equal(safariRange.status, 206);
+  assert.equal(await safariRange.text(), "seg");
+  assert.equal((await fetch(origin + safariSegment.replace(itemId, otherId))).status, 401);
   const play = await nativePlay(token);
   assert.equal(play.status, 200);
   const manifest = origin + (await play.json()).url;
+  assert.equal(new URL(manifest).pathname, "/api/media/jellyfin" + prefix + "master.m3u8");
   const rawCookie = play.headers.get("set-cookie")!;
   assert.match(rawCookie, /HttpOnly/);
   assert.match(rawCookie, /SameSite=Strict/);
@@ -120,6 +131,14 @@ test("native HLS serves the selected user's playlists and segments with an item-
   assert.equal(part.status, 206);
   assert.equal(part.headers.get("content-range"), "bytes 0-2/7");
   assert.equal(await part.text(), "seg");
+
+  const correctVariant = variantURI;
+  for (const unsupported of [`/Videos/${otherId}/main.m3u8`, `https://example.invalid/Videos/${itemId}/main.m3u8`]) {
+    variantURI = unsupported;
+    assert.equal((await fetch(manifest, options)).status, 502);
+    assert.equal((await fetch(origin + safariURL)).status, 502);
+  }
+  variantURI = correctVariant;
 
   const secondLogin = jwt.sign({ uid: "viewer", exp: loginExp, jti: "another-login" }, process.env.JWT_SECRET);
   const second = await nativePlay(secondLogin);

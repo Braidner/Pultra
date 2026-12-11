@@ -655,7 +655,9 @@ apiRouter.get("/media/play/:id", async (req, res) => {
       : undefined;
     const user = mediaUserContext(res);
     const playback = await getPlaybackPath(req.params.id, user, tv);
-    if (playback.linked && playback.url) setNativeHlsCookie(req, res, req.params.id, playback.url);
+    if (playback.linked && playback.url) {
+      playback.url = setNativeHlsCookie(req, res, req.params.id, playback.url) ?? playback.url;
+    }
     res.setHeader("cache-control", "private, no-store");
     if (!tv && req.query.native === "1" && playback.url && playback.linked && user.appUserId) {
       const nativeUrl = createNativeHlsUrl(playback.url, req.params.id, user.appUserId);
