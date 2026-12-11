@@ -163,7 +163,9 @@ struct PultraVideoSurface: View {
 
     private func buttons(width: CGFloat) -> some View {
         let count = 7 + (previous == nil ? 0 : 1) + (next == nil ? 0 : 1)
-        let allFit = width >= CGFloat(count) * 44 + (fullscreen ? 44 : 24)
+        let available = width - (fullscreen ? 44 : 24)
+        let allFit = available >= CGFloat(count) * 44
+        let muteFits = available >= 7 * 44
         return HStack(spacing: 0) {
             if allFit, let previous { control("backward.end.fill", "Предыдущая серия", "previous", previous) }
             control(status == .paused ? "play.fill" : "pause.fill", status == .paused ? "Воспроизвести" : "Пауза",
@@ -172,12 +174,19 @@ struct PultraVideoSurface: View {
             control("gobackward.15", "Назад на 15 секунд", "seekBack") { seekBy(-15) }
             control("goforward.15", "Вперёд на 15 секунд", "seekForward") { seekBy(15) }
             Spacer(minLength: 0)
-            control(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    muted ? "Включить звук" : "Выключить звук", "mute") { controller.player.isMuted.toggle() }
+            if muteFits {
+                control(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                        muted ? "Включить звук" : "Выключить звук", "mute") { controller.player.isMuted.toggle() }
+            }
             if allFit {
                 control("aspectratio", fill ? "Оригинальные пропорции" : "Заполнить экран", "fit") { fill.toggle() }
             } else {
                 Menu {
+                    if !muteFits {
+                        Button(muted ? "Включить звук" : "Выключить звук", systemImage: "speaker.wave.2") {
+                            controller.player.isMuted.toggle()
+                        }
+                    }
                     Button { fill.toggle(); reveal() } label: {
                         Label(fill ? "Оригинальные пропорции" : "Заполнить экран", systemImage: "aspectratio")
                     }
