@@ -38,7 +38,7 @@ jobs:
         run: |
           product="$RUNNER_TEMP/DerivedData/Build/Products/Debug-$SDK/$APP.app"
           test -x "$product/$APP"
-          xcrun lipo -verify_arch arm64 "$product/$APP"
+          xcrun lipo "$product/$APP" -verify_arch arm64
           python3 - "$product/Info.plist" <<'PYTHON'
           import os, plistlib, sys
           with open(sys.argv[1], "rb") as handle:
