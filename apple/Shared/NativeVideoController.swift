@@ -11,7 +11,8 @@ final class NativeVideoController: ObservableObject {
     private var reportTask: Task<Void, Never>?
     private var pendingProgress = 0
 
-    func open(api: PultraAPI, itemID: String, resumeAt seconds: Double = 0, willPlay: () throws -> Void = {}) async throws {
+    func open(api: PultraAPI, itemID: String, resumeAt seconds: Double = 0,
+              shouldPlay: () -> Bool = { true }, willPlay: () throws -> Void = {}) async throws {
         failure = nil
         let result = try await api.playback(itemID: itemID)
         try Task.checkCancellation()
@@ -31,7 +32,7 @@ final class NativeVideoController: ObservableObject {
             try Task.checkCancellation()
             guard player.currentItem === result.item else { return }
         }
-        player.play()
+        if shouldPlay() { player.play() }
     }
 
     func playing(api: PultraAPI) {

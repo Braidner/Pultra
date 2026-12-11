@@ -98,11 +98,10 @@ struct MobileInlineVideo: View {
         wantsPlayback = true
         openTask = Task {
             do {
-                try await controller.open(api: api, itemID: selection.id, resumeAt: selection.start) {
-                    try activateAudio()
+                try await controller.open(api: api, itemID: selection.id, resumeAt: selection.start,
+                                          shouldPlay: { wantsPlayback }) {
+                    if wantsPlayback { try activateAudio() }
                 }
-                guard !Task.isCancelled else { return }
-                if !wantsPlayback || scene == .background { controller.player.pause() }
             } catch {
                 guard !Task.isCancelled else { return }
                 stopSession()

@@ -53,7 +53,7 @@ struct VideoFullscreenPresentation: UIViewControllerRepresentable {
         }
 
         func detach() {
-            if presentation?.isPresented == true { presentation?.onDetach() }
+            if host != nil || presentation?.isPresented == true { presentation?.onDetach() }
             presentation = nil
             dismissVideo()
         }
@@ -85,7 +85,8 @@ struct VideoFullscreenPresentation: UIViewControllerRepresentable {
 
         private func dismissVideo() {
             guard let video = host else { return }
-            let scene = video.viewIfLoaded?.window?.windowScene ?? viewIfLoaded?.window?.windowScene
+            let window = video.viewIfLoaded?.window ?? viewIfLoaded?.window
+            let scene = window?.windowScene
             let orientation = originalOrientation
             host = nil
             video.orientationChanged = nil
@@ -93,7 +94,7 @@ struct VideoFullscreenPresentation: UIViewControllerRepresentable {
             video.dismiss(animated: false) { [weak self] in
                 self?.setNeedsUpdateOfSupportedInterfaceOrientations()
                 if let scene, let mask = orientation.mask, scene.videoOrientation != orientation,
-                   self?.viewIfLoaded?.window?.allowsVideoRotation == true {
+                   window?.allowsVideoRotation == true {
                     scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
                 }
             }
